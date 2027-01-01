@@ -6082,10 +6082,19 @@ function withoutModuleImports(source) {
     return token.startsWith("import") && !inType ? token.replace(/./g, " ") : token;
   });
 }
+var RUST_TOKEN = /\/\/.*|\/\*[^]*?\*\/|\b(?:b|c)?r(#*)"[^]*?"\1|\b(?:b|c)?"(?:\\[^]|[^"\\])*"|\bb?'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[^])|[^'\\\n])'|\bunsafe(?=\s+extern(?:\s+"[^"\n]*")?\s*\{)|\bsafe(?=\s+(?:fn|static)\b)|&+(?=raw\b(?!\s+(?:const|mut)\b))/gu;
+function readableRust(source) {
+  return source.replace(RUST_TOKEN, (token) => {
+    if (token === "unsafe") return "      ";
+    if (token === "safe") return "    ";
+    return token.startsWith("&") ? " ".repeat(token.length) : token;
+  });
+}
 function readable(source, grammar, parser) {
   if (grammar === "go") return source.replace(GO_NEW_VALUE, "len(");
   if (grammar === "python") return withoutDefaults(source);
   if (grammar === "java") return withoutModuleImports(source);
+  if (grammar === "rust") return readableRust(source);
   if (grammar !== "typescript" && grammar !== "tsx") return source;
   return withPlainTypeArguments(source.replace(/(?<!&)&(?![&=])/g, "|").replace(/\bexport type \*/g, "export      *"), parser);
 }
