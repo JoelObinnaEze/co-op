@@ -1413,7 +1413,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.0.7+14022bb9bb" : "dev";
+var BUILD = true ? "2.0.7+6799990826" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -1445,7 +1445,13 @@ function isLocal(address) {
 }
 function readJson(path) {
   try {
-    return parseSettings(readFileSync3(path, "utf8"));
+    const bytes = readFileSync3(path);
+    if (bytes[0] === 255 && bytes[1] === 254) {
+      if (bytes.length % 2 !== 0) return null;
+      return parseSettings(bytes.subarray(2).toString("utf16le"));
+    }
+    if (bytes[0] === 254 && bytes[1] === 255) return parseSettings(bytes.subarray(2).swap16().toString("utf16le"));
+    return parseSettings(bytes.toString("utf8"));
   } catch (error) {
     return error.code === "ENOENT" ? {} : null;
   }
@@ -10169,7 +10175,7 @@ async function hook(eventFromArgv) {
     const starting = input.hook_event_name === "SessionStart" && input.source !== "compact";
     const config = starting ? await resolveConfig(repo) : null;
     const settings2 = config && (config.token || !input.agent) ? settingsDigest(config) : void 0;
-    const starts = start && input.hook_event_name !== "SessionEnd" && (starting || !existsSync6(stoppedPath(repo)));
+    const starts = start && input.hook_event_name !== "SessionEnd" && (starting && input.source !== "clear" || !existsSync6(stoppedPath(repo)));
     const daemon = await ensureDaemon(repo, { start: starts, timeoutMs: HOOK_DAEMON_START_MS, origin: starting ? "start" : "hook", settings: settings2 });
     if (!daemon) return;
     const { prompt } = input;

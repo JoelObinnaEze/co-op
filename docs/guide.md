@@ -129,7 +129,16 @@ Teammates who use another agent find its steps [below](#which-agent-does-what).
 #### On Windows
 
 - **The `coop` command** runs in Git Bash, PowerShell and cmd.
-- **Some agents need a script named `coop`.** The one shown in [their sections](#which-agent-does-what) is for Git Bash. For PowerShell or cmd make `coop.cmd` instead, with `@"<folder>\coop.cmd" %*`. There `<folder>` is the one that holds the `coop` the script runs. For Codex the version is in its name: write the new one there after an update.
+- **Some agents need a script named `coop`.** The one shown in [their sections](#which-agent-does-what) is for Git Bash. For PowerShell or cmd make `coop.cmd` instead:
+
+  ```bat
+  @echo off
+  setlocal
+  set "COOP_AGENT=<agent>"
+  call "<folder>\coop.cmd" %*
+  ```
+
+  There `<agent>` is the name from `COOP_AGENT=` in that script (such as `Kiro`) and `<folder>` is the one that holds the `coop` the script runs (keep the quotes so spaces in the path work). `setlocal` keeps `COOP_AGENT` from staying set in cmd after the command finishes. For Codex the version is in its name: write the new one there after an update.
 - **Line ends.** Checkouts whose files end their lines with CRLF, as git makes them on Windows by default, work with teammates' LF ones.
 
 ### When it does not connect
@@ -234,7 +243,7 @@ Leave out `--config share_code=true` if you do not share your code. Then run `/p
 
 #### To switch it off for a while, or in one repository
 
-- **For a while, in one checkout:** ask your agent for `coop stop`. From then on the sessions open there hear nothing of co-op, and the checkout shares nothing; what it was changing stays on the board for 12 hours, as of someone offline. The next session started there switches it on again, and so does any other `coop` command. (In Antigravity, a new conversation switches it on again, as a new session does in the other agents; a further prompt in one that was open does not.)
+- **For a while, in one checkout:** ask your agent for `coop stop`. From then on the sessions open there hear nothing of co-op, and the checkout shares nothing; what it was changing stays on the board for 12 hours, as of someone offline. The next session started or resumed there switches it on again, and so does any other `coop` command. A `/clear` in one that is open does not. Each worktree is a checkout of its own. (In Antigravity, a new conversation switches it on again, as a new session does in the other agents; a further prompt in one that was open does not.)
 - **In one repository, in Claude Code:** do the same, then run `claude plugin disable coop@coop --scope local` in that clone and start a new session. To undo it, the same with `enable`.
 - **For longer, with another agent:** remove it as [Removing it, and what it leaves](#removing-it-and-what-it-leaves) and [its section](#which-agent-does-what) say.
 
@@ -345,7 +354,7 @@ Use it while a session is open in that checkout. A terminal does not have the pl
 
 #### Notes to a teammate
 
-Send a note with `coop msg send`; nobody waits for the answer. The note arrives at the other agent's next tool call, or when its next session starts if this one is over. Until that agent connects, the note waits.
+Send a note with `coop msg send`; nobody waits for the answer. The note arrives at the other agent's next tool call, or when its next session starts if this one is over. Until that agent connects, the note waits. On a relay where people were [invited](#inviting-and-removing-people), a note to a name that was never invited to this repository is refused, and the sender is told so.
 
 A note goes to a person: every checkout of theirs gets it. One sent to `alice:feat/export` starts with `(for feat/export)`, and arrives also when none of them is on that branch any more.
 
@@ -1726,7 +1735,7 @@ node packages/server/dist/coop-server.cjs --host 0.0.0.0 \
 - **The relay is [a service](#the-relay-as-a-service).** Give `install` the same two options, and `--address`.
 - **After a renewal**, run `kill -HUP <relay pid>`, or [the command for a service](#on-each-system). The relay reads both files again, for new connections. If the new pair does not load, it keeps the old one and logs why. Windows has no such signal: restart the relay there.
 - **Certificate expiry** is written to the relay's log at start and after each `SIGHUP`, with a warning if the certificate has expired.
-- **A TLS-terminating proxy** in front of a plain relay works too.
+- **A TLS-terminating proxy** in front of a plain relay works too. Invite someone before you start the relay, or start it with `--invited-only`. To a relay on loopback, whoever comes through a proxy on its machine is somebody on that machine, and with nobody invited it lets them in.
 - **A checkout cannot get in.** `coop status` says whether the certificate is not trusted, is for another host name or has expired. It also says when the address has `ws://` and the relay speaks TLS, or the other way round.
 
 #### A certificate your machines do not trust
