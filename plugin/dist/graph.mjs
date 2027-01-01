@@ -6082,27 +6082,12 @@ function withoutModuleImports(source) {
     return token.startsWith("import") && !inType ? token.replace(/./g, " ") : token;
   });
 }
-var RUST_TOKEN = /\/\/.*|\/\*[^]*?\*\/|\b(?:b|c)?r(#*)"[^]*?"\1|\b(?:b|c)?"(?:\\[^]|[^"\\])*"|\bb?'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[^])|[^'\\\n])'|\bunsafe(?=\s+extern(?:\s+"[^"\n]*")?\s*\{)|&+\s*(?=raw\b)/gu;
-var RUST_RAW_PTR = /(?:\s|\/\/.*|\/\*[^]*?\*\/)*(?:const|mut)\b/y;
-var RUST_PREFIX_KEYWORD = /^(?:return|break|yield|if|else|while|for|in|match|let|as|ref|mut|const|move|async|unsafe|box|become|do|typeof)$/;
-function isBinaryAmpersand(source, offset) {
-  let i2 = offset - 1;
-  while (i2 >= 0 && /\s/.test(source[i2])) i2--;
-  if (i2 < 0) return false;
-  const ch = source[i2];
-  if (ch === ")" || ch === "]" || ch === "}") return true;
-  if (!/[\p{L}\p{N}_]/u.test(ch)) return false;
-  let start2 = i2;
-  while (start2 > 0 && /[\p{L}\p{N}_]/u.test(source[start2 - 1])) start2--;
-  return !RUST_PREFIX_KEYWORD.test(source.slice(start2, i2 + 1));
-}
+var RUST_TOKEN = /\/\/.*|\/\*[^]*?\*\/|\b(?:b|c)?r(#*)"[^]*?"\1|\b(?:b|c)?"(?:\\[^]|[^"\\])*"|\bb?'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[^])|[^'\\\n])'|\bunsafe(?=\s+extern(?:\s+"[^"\n]*")?\s*\{)|\bsafe(?=\s+(?:fn|static)\b)|&+(?=raw\b(?!\s+(?:const|mut)\b))/gu;
 function readableRust(source) {
-  return source.replace(RUST_TOKEN, (token, _hashes, offset) => {
+  return source.replace(RUST_TOKEN, (token) => {
     if (token === "unsafe") return "      ";
-    if (!token.startsWith("&")) return token;
-    RUST_RAW_PTR.lastIndex = offset + token.length + 3;
-    if (RUST_RAW_PTR.test(source) || isBinaryAmpersand(source, offset)) return token;
-    return token.replace(/&/g, " ");
+    if (token === "safe") return "    ";
+    return token.startsWith("&") ? " ".repeat(token.length) : token;
   });
 }
 function readable(source, grammar, parser) {

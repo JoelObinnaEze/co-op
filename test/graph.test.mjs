@@ -1538,12 +1538,15 @@ test('Rust: borrowing a variable called `raw`, or `unsafe extern`, does not hide
     ['fn f(raw: Loan) { let _ = (&raw,); let _ = &raw\n.name; let _ = &&raw; }', 'fn f(text: Loan) { let _ = (&text,); let _ = &text\n.name; let _ = &&text; }'],
     ["fn f<'a>(raw: &'a str) -> usize { let _ = '&'; parse(&raw) }", "fn f<'a>(text: &'a str) -> usize { let _ = '&'; parse(&text) }"],
     ['fn f(raw: String) -> usize { parse(&raw) }\nfn g(raw: u8) { let _ = &raw_data; let _ = &mut raw; let _ = &raw const raw; let _ = &raw mut raw; }', 'fn f(text: String) -> usize { parse(&text) }\nfn g(text: u8) { let _ = &raw_data; let _ = &mut text; let _ = &raw const text; let _ = &raw mut text; }'],
-    ['fn f(a: u32, raw: u32) -> usize { let _ = a &raw; parse(&raw) }', 'fn f(a: u32, text: u32) -> usize { let _ = a &text; parse(&text) }'],
+    ['fn f(a: u32, raw: u32) -> usize { let _ = a & raw; parse(&raw) }', 'fn f(a: u32, text: u32) -> usize { let _ = a & text; parse(&text) }'],
     ['fn f(raw: String) -> usize { return parse(&raw); }\nfn g(raw: &str) -> &str { return &raw; }', 'fn f(text: String) -> usize { return parse(&text); }\nfn g(text: &str) -> &str { return &text; }'],
-    ['fn f(raw: Loan) { let _ = &raw /* c */ const x; let _ = &raw\n  mut y; parse(&raw); }', 'fn f(text: Loan) { let _ = &raw /* c */ const x; let _ = &raw\n  mut y; parse(&text); }'],
-    ['fn f(raw: String) -> usize { let _ = "unsafe extern \\"C\\" { &raw }"; let _ = r#"&raw"#; parse(&raw) }', 'fn f(text: String) -> usize { let _ = "unsafe extern \\"C\\" { &raw }"; let _ = r#"&raw"#; parse(&text) }'],
-    ['unsafe extern "C" { fn ext(); }\nfn f(raw: String) -> usize { parse(&raw) }', 'extern "C" { fn ext(); }\nfn f(text: String) -> usize { parse(&text) }'],
-    ['unsafe extern { fn ext(); }\npub unsafe extern "system" { fn sys(); }\nfn f() { parse(1); }', 'extern { fn ext(); }\npub extern "system" { fn sys(); }\nfn f() { parse(1); }'],
+    ['fn f(raw: String) -> usize {\n  parse(\n    // the whole text\n    &raw,\n  )\n}', 'fn f(text: String) -> usize {\n  parse(\n    // the whole text\n    &text,\n  )\n}'],
+    ['fn f(x: bool, raw: String) -> &String {\n  if x { parse(1); }\n  &raw\n}', 'fn f(x: bool, text: String) -> &String {\n  if x { parse(1); }\n  &text\n}'],
+    [`fn f(raw: String) -> usize {\n  let _ = &raw\n  ${'/'.repeat(60)}\n  ;\n  parse(&raw)\n}`, `fn f(text: String) -> usize {\n  let _ = &text\n  ${'/'.repeat(60)}\n  ;\n  parse(&text)\n}`],
+    ['fn f(raw: Loan) { let _ = &raw\n  mut y; parse(&raw); }', 'fn f(text: Loan) { let _ = &raw\n  mut y; parse(&text); }'],
+    ['fn f(raw: String) -> usize { let _ = "unsafe extern \\"C\\" { safe fn ext(); &raw }"; let _ = r#"&raw"#; parse(&raw) }', 'fn f(text: String) -> usize { let _ = "unsafe extern \\"C\\" { safe fn ext(); &raw }"; let _ = r#"&raw"#; parse(&text) }'],
+    ['unsafe extern "C" { fn ext(); safe fn ok(); safe static VAL: i32; }\nfn f(raw: String) -> usize { parse(&raw) }', 'extern "C" { fn ext(); fn ok(); static VAL: i32; }\nfn f(text: String) -> usize { parse(&text) }'],
+    ['unsafe extern { fn ext(); }\npub unsafe extern "system" { pub safe fn sys(); }\nfn f() { parse(1); }', 'extern { fn ext(); }\npub extern "system" { pub fn sys(); }\nfn f() { parse(1); }'],
   ]) {
     assert.deepEqual(read(withRaw, 'imports'), read(withOther, 'imports'), withRaw);
     assert.equal(read(withRaw).broken, undefined, withRaw);
