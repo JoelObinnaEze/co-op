@@ -1,4 +1,5 @@
 import './node.ts';
+import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -69,6 +70,15 @@ function relayAddress(raw: string): string {
 }
 
 const time = (at: number): string => (at ? `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'never');
+
+/** One-line validity summary for the leaf TLS certificate, using Date.now() so tests can shift the clock. */
+function tlsValidity(cert: string | Buffer): string {
+  const validTo = new X509Certificate(cert).validToDate.getTime();
+  if (validTo <= Date.now()) {
+    return `warning: TLS certificate expired on ${time(validTo)}; nobody can connect until it is renewed`;
+  }
+  return `TLS certificate valid until ${time(validTo)}`;
+}
 
 /** invite, allow, people and remove. What is not the answer itself goes to stderr. */
 function manage(command: string, names: string[], dbPath: string, repos: string[], address: string): void {
@@ -200,11 +210,13 @@ async function main(): Promise<void> {
         'pass --tls-cert and --tls-key, or keep the relay inside a VPN or behind a TLS proxy.',
     );
   }
+  if (tls) log(tlsValidity(tls.cert));
   if (server.tls) {
     process.on('SIGHUP', () => {
       try {
-        server.reloadTls(readTls(certPath, keyPath));
-        log('TLS certificate and key read again');
+        const reloaded = readTls(certPath, keyPath);
+        server.reloadTls(reloaded);
+        log(`TLS certificate and key read again: ${tlsValidity(reloaded.cert)}`);
       } catch (error) {
         log(`TLS certificate and key not reloaded, the old pair stays: ${error instanceof Error ? error.message : String(error)}`);
       }
