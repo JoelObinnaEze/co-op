@@ -177,12 +177,43 @@ function withoutModuleImports(source: string): string {
   });
 }
 
+/** What `readableRust` goes over as a whole: comments, strings, char literals, `unsafe extern ... {`, and `&raw` (not `&raw const`/`&raw mut`). */
+const RUST_TOKEN =
+  /\/\/.*|\/\*[^]*?\*\/|\b(?:b|c)?r(#*)"[^]*?"\1|\b(?:b|c)?"(?:\\[^]|[^"\\])*"|\bb?'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[^])|[^'\\\n])'|\bunsafe(?=\s+extern(?:\s+"[^"\n]*")?\s*\{)|&+\s*(?=raw\b)/gu;
+const RUST_RAW_PTR = /(?:\s|\/\/.*|\/\*[^]*?\*\/)*(?:const|mut)\b/y;
+const RUST_PREFIX_KEYWORD = /^(?:return|break|yield|if|else|while|for|in|match|let|as|ref|mut|const|move|async|unsafe|box|become|do|typeof)$/;
+
+/** Whether the `&` at `offset` follows an expression that can take a binary `&` or `&&` instead of borrowing. */
+function isBinaryAmpersand(source: string, offset: number): boolean {
+  let i = offset - 1;
+  while (i >= 0 && /\s/.test(source[i]!)) i--;
+  if (i < 0) return false;
+  const ch = source[i]!;
+  if (ch === ')' || ch === ']' || ch === '}') return true;
+  if (!/[\p{L}\p{N}_]/u.test(ch)) return false;
+  let start = i;
+  while (start > 0 && /[\p{L}\p{N}_]/u.test(source[start - 1]!)) start--;
+  return !RUST_PREFIX_KEYWORD.test(source.slice(start, i + 1));
+}
+
+/** The same Rust code, as long, with spaces for `unsafe` in `unsafe extern ... {` and for unary `&` before `raw` (not `&raw const` / `&raw mut`). */
+function readableRust(source: string): string {
+  return source.replace(RUST_TOKEN, (token, _hashes, offset: number) => {
+    if (token === 'unsafe') return '      ';
+    if (!token.startsWith('&')) return token;
+    RUST_RAW_PTR.lastIndex = offset + token.length + 3;
+    if (RUST_RAW_PTR.test(source) || isBinaryAmpersand(source, offset)) return token;
+    return token.replace(/&/g, ' ');
+  });
+}
+
 /** The same code, as long, without what a grammar takes for an error although the language does not. */
 function readable(source: string, grammar: Grammar, parser: Parser): string {
   // `len` takes any value, and is no name of the package either.
   if (grammar === 'go') return source.replace(GO_NEW_VALUE, 'len(');
   if (grammar === 'python') return withoutDefaults(source);
   if (grammar === 'java') return withoutModuleImports(source);
+  if (grammar === 'rust') return readableRust(source);
   if (grammar !== 'typescript' && grammar !== 'tsx') return source;
   // `<p>Terms & conditions</p>`, `href="?a=1&b=2"`: a `|` can stand wherever a lone `&` does. And `export type * from './a'`.
   return withPlainTypeArguments(source.replace(/(?<!&)&(?![&=])/g, '|').replace(/\bexport type \*/g, 'export      *'), parser);

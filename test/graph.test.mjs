@@ -1525,6 +1525,46 @@ test('Rust: what a file uses, and what it gives; silent where the text does not 
   for (const text of ['cfg_rt! { fn a() {} }', 'pub use x::*;']) assert(extract('a.rs', text, 'exports').namedExports.has('*'), text);
 });
 
+test('Rust: borrowing a variable called `raw`, or `unsafe extern`, does not hide the file (#778)', () => {
+  const head = 'use crate::config::parse;\nuse crate::store::Loan;\n';
+  const read = (code, check) => extract('a.rs', `${head}${code}\n`, check);
+  const plain = read('fn f(text: String) -> usize { parse(&text) }', 'imports');
+  assert(plain.imports.some((item) => item.imported === 'parse' && item.calls?.includes(1)));
+  for (const [withRaw, withOther] of [
+    ['fn f(raw: String) -> usize { parse(&raw) }', 'fn f(text: String) -> usize { parse(&text) }'],
+    ['fn f(raw: &[u8]) { parse(&raw[1..]); }', 'fn f(text: &[u8]) { parse(&text[1..]); }'],
+    ['fn f(raw: Loan) { parse(&raw.name); }', 'fn f(text: Loan) { parse(&text.name); }'],
+    ['fn f(raw: Loan) { let _ = &raw; (&raw).sign(); }', 'fn f(text: Loan) { let _ = &text; (&text).sign(); }'],
+    ['fn f(raw: Loan) { let _ = (&raw,); let _ = &raw\n.name; let _ = &&raw; }', 'fn f(text: Loan) { let _ = (&text,); let _ = &text\n.name; let _ = &&text; }'],
+    ["fn f<'a>(raw: &'a str) -> usize { let _ = '&'; parse(&raw) }", "fn f<'a>(text: &'a str) -> usize { let _ = '&'; parse(&text) }"],
+    ['fn f(raw: String) -> usize { parse(&raw) }\nfn g(raw: u8) { let _ = &raw_data; let _ = &mut raw; let _ = &raw const raw; let _ = &raw mut raw; }', 'fn f(text: String) -> usize { parse(&text) }\nfn g(text: u8) { let _ = &raw_data; let _ = &mut text; let _ = &raw const text; let _ = &raw mut text; }'],
+    ['fn f(a: u32, raw: u32) -> usize { let _ = a &raw; parse(&raw) }', 'fn f(a: u32, text: u32) -> usize { let _ = a &text; parse(&text) }'],
+    ['fn f(raw: String) -> usize { return parse(&raw); }\nfn g(raw: &str) -> &str { return &raw; }', 'fn f(text: String) -> usize { return parse(&text); }\nfn g(text: &str) -> &str { return &text; }'],
+    ['fn f(raw: Loan) { let _ = &raw /* c */ const x; let _ = &raw\n  mut y; parse(&raw); }', 'fn f(text: Loan) { let _ = &raw /* c */ const x; let _ = &raw\n  mut y; parse(&text); }'],
+    ['fn f(raw: String) -> usize { let _ = "unsafe extern \\"C\\" { &raw }"; let _ = r#"&raw"#; parse(&raw) }', 'fn f(text: String) -> usize { let _ = "unsafe extern \\"C\\" { &raw }"; let _ = r#"&raw"#; parse(&text) }'],
+    ['unsafe extern "C" { fn ext(); }\nfn f(raw: String) -> usize { parse(&raw) }', 'extern "C" { fn ext(); }\nfn f(text: String) -> usize { parse(&text) }'],
+    ['unsafe extern { fn ext(); }\npub unsafe extern "system" { fn sys(); }\nfn f() { parse(1); }', 'extern { fn ext(); }\npub extern "system" { fn sys(); }\nfn f() { parse(1); }'],
+  ]) {
+    assert.deepEqual(read(withRaw, 'imports'), read(withOther, 'imports'), withRaw);
+    assert.equal(read(withRaw).broken, undefined, withRaw);
+  }
+  const ptrs = 'fn f(x: u8) {\n  let a = &raw const x;\n  let b = &raw mut x;\n}\n';
+  assert.equal(read(ptrs).broken, undefined);
+  assert.deepEqual(read(ptrs).symbols.map((s) => [s.name, s.startLine, s.endLine]), [['f', 3, 6]]);
+  const lines = 'unsafe extern "C" {\n  fn ext();\n}\nfn f(raw: String) -> usize {\n  parse(&raw)\n}\n';
+  assert.deepEqual(read(lines).symbols.map((s) => [s.name, s.startLine, s.endLine]), [['ext', 4, 4], ['f', 6, 8]]);
+  assert(read(lines, 'exports').namedExports.has('ext'));
+  for (const broken of [
+    'fn f(raw: String) -> usize { parse(&raw',
+    'fn f(raw: String) -> usize { let _ = &raw',
+    'fn f(x: u8) { let _ = &raw const; }',
+    'fn f(x: u8) { let _ = &raw mut; }',
+    'unsafe extern "C" { fn ext(',
+    'unsafe extern "C" { fn ext() }',
+    'fn f(raw: String) { parse(&raw); } fn g(',
+  ]) assert.equal(read(broken, 'imports'), null, broken);
+});
+
 test('what a file has twice, and the names it uses without binding them (#202)', () => {
   const twice = (path, text) => extract(path, text, 'exports').repeated;
   const ts = (text) => twice('a.ts', text);
