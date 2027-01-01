@@ -129,7 +129,16 @@ Teammates who use another agent find its steps [below](#which-agent-does-what).
 #### On Windows
 
 - **The `coop` command** runs in Git Bash, PowerShell and cmd.
-- **Some agents need a script named `coop`.** The one shown in [their sections](#which-agent-does-what) is for Git Bash. For PowerShell or cmd make `coop.cmd` instead, with `@"<folder>\coop.cmd" %*`. There `<folder>` is the one that holds the `coop` the script runs. For Codex the version is in its name: write the new one there after an update.
+- **Some agents need a script named `coop`.** The one shown in [their sections](#which-agent-does-what) is for Git Bash. For PowerShell or cmd make `coop.cmd` instead:
+
+  ```bat
+  @echo off
+  setlocal
+  set "COOP_AGENT=<agent>"
+  call "<folder>\coop.cmd" %*
+  ```
+
+  There `<agent>` is the name from `COOP_AGENT=` in that script (such as `Kiro`) and `<folder>` is the one that holds the `coop` the script runs (keep the quotes so spaces in the path work). `setlocal` keeps `COOP_AGENT` from staying set in cmd after the command finishes. For Codex the version is in its name: write the new one there after an update.
 - **Line ends.** Checkouts whose files end their lines with CRLF, as git makes them on Windows by default, work with teammates' LF ones.
 
 ### When it does not connect
