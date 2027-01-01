@@ -1034,7 +1034,7 @@ It compares syntax, and is narrow on purpose: where the text alone does not tell
 - A call that gives more arguments than a function takes in the other version. Only `coop adopt` looks for it, when it leaves a file out or what it takes needs a newer `main`.
 - An object with a spread or a computed key, or one that is only passed to a function or cast with `as`.
 - A type that extends another, or is not a plain list of fields. Then co-op compares neither the fields read on its values (`doc.kind`) nor the objects written for it. The same goes for a component whose props have such a type.
-- A member of an enum that is only declared (`declare enum`), is written in two parts, shares its name with a namespace, or became something else, such as an object. And one that is used as a type (`{ status: Status.Active }`).
+- A member of an enum that is only declared (`declare enum`), is written in two parts, shares its name with a namespace, or became something else, such as an object.
 
 **Python**
 
