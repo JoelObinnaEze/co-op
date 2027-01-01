@@ -5837,6 +5837,7 @@ var TYPES = {
   class_declaration: "class",
   record_declaration: "class",
   struct_declaration: "class",
+  union_declaration: "class",
   interface_declaration: "interface",
   annotation_type_declaration: "interface",
   enum_declaration: "enum",
@@ -5914,6 +5915,7 @@ function extractTypes(root, language, check) {
     ((info2.bases ??= {})[name2] ??= []).push(...basesOf(node, java), ...givenBy(node, java));
     const symbol = add2(name2, TYPES[node.type], node, space);
     if (!java && node.children.some((child) => child?.type === "modifier" && child.text === "static")) symbol.isStatic = true;
+    if (node.type === "union_declaration") add2(`${name2}.Value`, "field", node, space);
     if (node.type === "record_declaration") {
       const parameters = node.childForFieldName("parameters") ?? named(node).find((child) => child.type === "parameter_list");
       for (const parameter of named(parameters)) {
@@ -5989,7 +5991,7 @@ function basesOf(node, java) {
 function givenBy(node, java) {
   const type = node.type === "enum_declaration" ? "Enum" : null;
   if (java) return ["java.lang.Object", ...type ? ["java.lang.Enum"] : [], ...node.type === "record_declaration" ? ["java.lang.Record"] : []];
-  const struct = type || node.type === "struct_declaration" || node.children.some((child) => child?.type === "struct");
+  const struct = type || node.type === "struct_declaration" || node.type === "union_declaration" || node.children.some((child) => child?.type === "struct");
   return ["System.Object", ...type ? ["System.Enum"] : [], ...struct ? ["System.Nullable"] : [], ...node.type === "record_declaration" ? ["record"] : []];
 }
 function membersOf3(type, java) {
@@ -6007,6 +6009,7 @@ function membersOf3(type, java) {
   });
   const first = type.type === "record_declaration" ? type.childForFieldName("parameters") ?? named(type).find((child) => child.type === "parameter_list") : null;
   for (const node of named(first)) found.push({ node, label: `${node.childForFieldName("name")?.text}${java ? "()" : ""}` });
+  if (type.type === "union_declaration") found.push({ node: type.childForFieldName("name") ?? type, label: "Value" });
   return found;
 }
 function givenAbove(type, java) {
@@ -6064,7 +6067,7 @@ function formsOf(root, java, needs) {
             if (!found.get(name2)?.some((form) => form.max === 0)) add2(name2, { params: [], min: 0, max: 0 });
           }
         }
-        if (/^(class|record|struct)_declaration$/.test(child.type) && (found.get(maker)?.length === makers || child.type === "struct_declaration")) add2(maker, { params: [], min: 0, max: 0, made: true });
+        if (/^(class|record|struct|union)_declaration$/.test(child.type) && (found.get(maker)?.length === makers || child.type === "struct_declaration" || child.type === "union_declaration")) add2(maker, { params: [], min: 0, max: 0, made: true });
       } else if (AROUND.has(child.type) || child.type.endsWith("namespace_declaration")) visit(child, owner);
     }
   };
@@ -6075,7 +6078,7 @@ function usesOf2(root, java, info2) {
   const uses = /* @__PURE__ */ new Map();
   const heirs = [];
   const own = new Set(info2.symbols.filter((symbol) => symbol.kind !== "method" && symbol.kind !== "field").map((symbol) => symbol.name.slice(symbol.name.lastIndexOf(".") + 1)));
-  for (const node of root.descendantsOfType(["type_parameter", "class_declaration", "interface_declaration", "enum_declaration", "record_declaration"])) {
+  for (const node of root.descendantsOfType(["type_parameter", "class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "struct_declaration", "union_declaration"])) {
     const name2 = node?.childForFieldName("name") ?? (node?.type === "type_parameter" ? named(node).find((child) => child.type === "type_identifier") : null);
     if (name2) own.add(name2.text);
   }
@@ -6205,7 +6208,7 @@ function usesOf2(root, java, info2) {
     const list = node.childForFieldName("arguments");
     return list ? named(list).length : void 0;
   };
-  const isType = (node, parent) => java ? node.type === "type_identifier" || node.type === "scoped_type_identifier" : (node.type === "identifier" || node.type === "qualified_name" || node.type === "generic_name") && (/^(base_list|type_argument_list|nullable_type|array_type|type_parameter_constraint)$/.test(parent.type) || [...field(parent, "type"), ...field(parent, "returns")].some((type) => type.id === node.id));
+  const isType = (node, parent) => java ? node.type === "type_identifier" || node.type === "scoped_type_identifier" : (node.type === "identifier" || node.type === "qualified_name" || node.type === "generic_name") && (/^(base_list|type_argument_list|nullable_type|array_type|type_parameter_constraint|union_case_list)$/.test(parent.type) || [...field(parent, "type"), ...field(parent, "returns")].some((type) => type.id === node.id));
   const visit = (node, parent) => {
     if (TYPES[node.type] && node.type !== "delegate_declaration") return declare2(node);
     if (node.type.endsWith("import_declaration") || node.type === "using_directive" || node.type === "package_declaration") return;

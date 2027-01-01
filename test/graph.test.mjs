@@ -4055,3 +4055,28 @@ test('Python: an absolute import leads to another project of the repository that
   const twice = [...files, 'packages/old/pyproject.toml', 'packages/old/src/acme/core/price.py'];
   assert.equal(resolve(cart, 'acme/core/price', twice), null, 'two projects have it');
 });
+
+test('C#: a union is a type, with what is written in it', async (t) => {
+  const file = (pet) => `namespace Shop;\npublic record Cat(string Name);\npublic record Dog(string Name);\n${pet}\n`;
+  const body = '{ public string Tag => ""; public static Pet Of(string name) => null; public class Box { } }';
+  const use = (code, was, now) => told(t, { 'Shop.csproj': '<Project/>', 'Pet.cs': was }, { 'Pet.cs': now }, 'Report.cs', `namespace Shop;\n${code}\n`);
+  const record = file(`public abstract record Pet ${body}`);
+  const union = file(`public union Pet(Cat, Dog) ${body}`);
+
+  // The type is still there, and so is what the code uses of it.
+  const shows = 'class Report { string Show(Pet pet, Pet.Box box) => pet.Tag + Pet.Of("a"); }';
+  assert.deepEqual(await use(shows, record, union), [], 'a record that became a union');
+  assert.deepEqual(await use('class Report { object Show(Pet pet) => pet.Value; }', file('public record Pet(object Value);'), union), [], 'Value, which every union has');
+  assert.deepEqual(await use('class Report { void Show(Zoo.Pet pet) { } }', file('public class Zoo { public class Pet { } }'), file('public class Zoo { public union Pet(Cat, Dog); }')), [], 'a union inside a class');
+
+  // It is not.
+  assert.deepEqual(await use('class Report { string Show(Pet pet) => pet.Tag; }', record, file('public union Pet(Cat, Dog);')), ['Pet.Tag']);
+  assert.deepEqual(await use('class Report { string Show(Pet pet) => pet.Tag; }', union, union.replace('Tag', 'Label')), ['Pet.Tag']);
+  assert.deepEqual(await use('class Report { void Show(Pet pet) { } }', union, union.replaceAll('Pet', 'Animal')), ['Pet']);
+
+  // What a union uses.
+  const hound = record.replace('record Dog', 'record Hound');
+  for (const types of ['Cat, Dog', 'Dog?, Cat', 'Cat, List<Dog>']) assert.deepEqual(await use(`public union Mine(${types});`, record, hound), ['Dog'], types);
+  assert.deepEqual(await use('public union Mine(Cat, int) { public string Show(Cat cat) => cat.Name; }', record, record.replace('Cat(string Name)', 'Cat(string Nick)')), ['Cat.Name']);
+  assert.deepEqual(await use('public union Mine(Cat, Dog) : IPet { public string Speak() => ""; }', 'namespace Shop;\npublic interface IPet { string Speak(); }\n', 'namespace Shop;\npublic interface IPet { string Speak(); object? Value { get; } }\n'), [], 'Value satisfies an interface member');
+});
