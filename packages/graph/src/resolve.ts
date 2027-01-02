@@ -105,6 +105,8 @@ function rustModule(from: string, specifier: string, candidates: ReadonlySet<str
 
 const EXTENSIONS = ['.ts', '.tsx', '.d.ts', '.js', '.jsx', '.mts', '.mjs', '.cts', '.cjs'];
 const PLATFORMS = ['.ios', '.android', '.native', '.web'] as const;
+/** Whether a path carries a React Native platform suffix (e.g. `Button.ios.tsx`). */
+export const hasPlatformSuffix = (path: string): boolean => /\.(?:ios|android|native|web)\.(?:[cm]?[jt]s|[jt]sx|d\.ts)$/.test(path);
 /** TypeScript sources are imported by the name of the file they compile to. */
 const COMPILED_FROM: Record<string, string[]> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
 
@@ -164,15 +166,16 @@ export function besideScript(from: string, specifier: string, has: (path: string
  * The file among `candidates` that `specifier`, written in `from`, names; null when it names none of them. In Go it names
  * a folder: see `goPackage`. `known`: where Python's `__init__.py` files are looked for, when `candidates` is only a part. `sure`: no guess.
  */
-export function resolveAmong(from: string, specifier: string, candidates: ReadonlySet<string>, aliases: Aliases, known = candidates, sure = false): string | null {
-  return resolveAllAmong(from, specifier, candidates, aliases, known, sure)[0] ?? null;
+export function resolveAmong(from: string, specifier: string, candidates: ReadonlySet<string>, aliases: Aliases, known = candidates, sure = false, platforms = true): string | null {
+  return resolveAllAmong(from, specifier, candidates, aliases, known, sure, platforms)[0] ?? null;
 }
 
 /**
  * Like `resolveAmong`, but for JS/TS imports without a platform suffix also returns every
  * React Native platform file (`.ios`, `.android`, `.native`, `.web`) alongside the plain file.
+ * Pass `platforms = false` when the repository has no platform-suffixed files to skip extra lookups.
  */
-export function resolveAllAmong(from: string, specifier: string, candidates: ReadonlySet<string>, aliases: Aliases, known = candidates, sure = false): string[] {
+export function resolveAllAmong(from: string, specifier: string, candidates: ReadonlySet<string>, aliases: Aliases, known = candidates, sure = false, platforms = true): string[] {
   if (from.endsWith('.go')) {
     const folder = goPackage(from, specifier, aliases.modules);
     return folder ? [folder] : [];
@@ -194,8 +197,10 @@ export function resolveAllAmong(from: string, specifier: string, candidates: Rea
         if (file && !found.includes(file)) found.push(file);
       };
       add(EXTENSIONS.map((ext) => posix.join(base, `index${ext}`)).find((file) => candidates.has(file)));
-      for (const platform of PLATFORMS) {
-        add(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
+      if (platforms) {
+        for (const platform of PLATFORMS) {
+          add(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
+        }
       }
       return found;
     }
@@ -270,18 +275,20 @@ export function resolveAllAmong(from: string, specifier: string, candidates: Rea
         add(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
       }
     }
-    if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
-      for (const platform of PLATFORMS) {
-        add(
-          EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file))
-          ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file)),
-        );
-      }
-    } else if (compiledFrom.length) {
-      const stem = clean.slice(0, -extension.length);
-      if (!PLATFORMS.some((p) => stem.endsWith(p))) {
+    if (platforms) {
+      if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
         for (const platform of PLATFORMS) {
-          add(compiledFrom.map((source) => stem + platform + source).find((file) => candidates.has(file)));
+          add(
+            EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file))
+            ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file)),
+          );
+        }
+      } else if (compiledFrom.length) {
+        const stem = clean.slice(0, -extension.length);
+        if (!PLATFORMS.some((p) => stem.endsWith(p))) {
+          for (const platform of PLATFORMS) {
+            add(compiledFrom.map((source) => stem + platform + source).find((file) => candidates.has(file)));
+          }
         }
       }
     }

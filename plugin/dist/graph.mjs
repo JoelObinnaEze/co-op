@@ -5462,6 +5462,7 @@ function rustModule(from, specifier, candidates, crates = []) {
 }
 var EXTENSIONS = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"];
 var PLATFORMS = [".ios", ".android", ".native", ".web"];
+var hasPlatformSuffix = (path) => /\.(?:ios|android|native|web)\.(?:[cm]?[jt]s|[jt]sx|d\.ts)$/.test(path);
 var COMPILED_FROM = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
 function builtFrom(path) {
   const [, dir = "", format = "", source] = /^(|.*?\/)dist\/((?:esm|cjs)\/)?(.+?)(?:(?:\.d)?\.[cm]?[jt]sx?)?$/.exec(path) ?? [];
@@ -5484,10 +5485,10 @@ function besideScript(from, specifier, has, declares) {
   const [file, init2] = [`${module2}.py`, "__init__.py"].map((name2) => posix.join(posix.dirname(from), name2));
   return file !== from && declares(file, specifier.slice(cut + 1)) && !has(init2) ? file : null;
 }
-function resolveAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
-  return resolveAllAmong(from, specifier, candidates, aliases, known, sure)[0] ?? null;
+function resolveAmong(from, specifier, candidates, aliases, known = candidates, sure = false, platforms = true) {
+  return resolveAllAmong(from, specifier, candidates, aliases, known, sure, platforms)[0] ?? null;
 }
-function resolveAllAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
+function resolveAllAmong(from, specifier, candidates, aliases, known = candidates, sure = false, platforms = true) {
   if (from.endsWith(".go")) {
     const folder = goPackage(from, specifier, aliases.modules);
     return folder ? [folder] : [];
@@ -5508,8 +5509,10 @@ function resolveAllAmong(from, specifier, candidates, aliases, known = candidate
         if (file && !found.includes(file)) found.push(file);
       };
       add2(EXTENSIONS.map((ext) => posix.join(base, `index${ext}`)).find((file) => candidates.has(file)));
-      for (const platform of PLATFORMS) {
-        add2(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
+      if (platforms) {
+        for (const platform of PLATFORMS) {
+          add2(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
+        }
       }
       return found;
     }
@@ -5578,17 +5581,19 @@ function resolveAllAmong(from, specifier, candidates, aliases, known = candidate
         add2(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
       }
     }
-    if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
-      for (const platform of PLATFORMS) {
-        add2(
-          EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file)) ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file))
-        );
-      }
-    } else if (compiledFrom.length) {
-      const stem = clean.slice(0, -extension.length);
-      if (!PLATFORMS.some((p) => stem.endsWith(p))) {
+    if (platforms) {
+      if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
         for (const platform of PLATFORMS) {
-          add2(compiledFrom.map((source) => stem + platform + source).find((file) => candidates.has(file)));
+          add2(
+            EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file)) ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file))
+          );
+        }
+      } else if (compiledFrom.length) {
+        const stem = clean.slice(0, -extension.length);
+        if (!PLATFORMS.some((p) => stem.endsWith(p))) {
+          for (const platform of PLATFORMS) {
+            add2(compiledFrom.map((source) => stem + platform + source).find((file) => candidates.has(file)));
+          }
         }
       }
     }
@@ -7485,11 +7490,14 @@ var CodeGraph = class {
   globalUsings = /* @__PURE__ */ new Map();
   /** What import paths resolve to has changed: every file's edges are recomputed at the next question. */
   stale = false;
+  /** Whether any file in `this.universe` has a React Native platform suffix. */
+  hasPlatforms = false;
   /** Every source file of the repository, parsed yet or not: what an import path can resolve to. */
   setUniverse(paths) {
     const next = new Set(paths);
     if (next.size === this.universe.size && [...next].every((path) => this.universe.has(path))) return;
     this.universe = next;
+    this.hasPlatforms = [...next].some(hasPlatformSuffix);
     for (const path of [...this.entries.keys()]) if (!next.has(path)) this.forget(path);
     this.stale = true;
   }
@@ -7527,6 +7535,7 @@ var CodeGraph = class {
     }
     if (!this.universe.has(path)) {
       this.universe.add(path);
+      if (hasPlatformSuffix(path)) this.hasPlatforms = true;
       this.stale = true;
     }
     if (!this.stale) this.link(path);
@@ -7761,7 +7770,8 @@ ${name2}`;
   // ---- names to nodes ------------------------------------------------------------------------
   /** Resolve an import even when the importing file has not been written yet. */
   resolve(from, specifier, among = this.universe, sure = false) {
-    const found = resolveAmong(from, specifier, among, this.aliases, this.universe, sure);
+    const platforms = among === this.universe ? this.hasPlatforms : true;
+    const found = resolveAmong(from, specifier, among, this.aliases, this.universe, sure, platforms);
     if (!found || specifier.includes("/") || !this.wraps(found)) return found;
     return this.resolve(from, specifier, new Set([...among].filter((path) => path !== found)), sure);
   }
@@ -7772,7 +7782,8 @@ ${name2}`;
   }
   /** Every file an import names (multiple for React Native platform files). */
   resolveAll(from, specifier, among = this.universe, sure = false) {
-    const found = resolveAllAmong(from, specifier, among, this.aliases, this.universe, sure);
+    const platforms = among === this.universe ? this.hasPlatforms : true;
+    const found = resolveAllAmong(from, specifier, among, this.aliases, this.universe, sure, platforms);
     if (!found.length || specifier.includes("/") || !this.wraps(found[0])) return found;
     return this.resolveAll(from, specifier, new Set([...among].filter((path) => path !== found[0])), sure);
   }
@@ -7893,8 +7904,9 @@ ${name2}`;
           if (splitNodeId(resolved).symbol) found.push(resolved);
         }
       }
+      if (found.length) return found;
     }
-    return found.length ? found : [file];
+    return [file];
   }
   /** Every `(file, name)` an importer can write to reach this symbol: itself, its aliases, and re-exports of it. */
   knownAs(path, symbol) {

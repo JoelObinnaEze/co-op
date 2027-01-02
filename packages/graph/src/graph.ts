@@ -17,7 +17,7 @@
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { nodeId, rootSymbol, splitNodeId, type FileInfo, type ImportInfo, type SymbolInfo } from './model.ts';
-import { besideScript, packageFolder, resolveAllAmong, resolveAmong, type Aliases } from './resolve.ts';
+import { besideScript, hasPlatformSuffix, packageFolder, resolveAllAmong, resolveAmong, type Aliases } from './resolve.ts';
 
 const MAX_REEXPORT_DEPTH = 5;
 
@@ -64,12 +64,15 @@ export class CodeGraph {
   private globalUsings = new Map<string, string[]>();
   /** What import paths resolve to has changed: every file's edges are recomputed at the next question. */
   private stale = false;
+  /** Whether any file in `this.universe` has a React Native platform suffix. */
+  private hasPlatforms = false;
 
   /** Every source file of the repository, parsed yet or not: what an import path can resolve to. */
   setUniverse(paths: Iterable<string>): void {
     const next = new Set(paths);
     if (next.size === this.universe.size && [...next].every((path) => this.universe.has(path))) return;
     this.universe = next;
+    this.hasPlatforms = [...next].some(hasPlatformSuffix);
     for (const path of [...this.entries.keys()]) if (!next.has(path)) this.forget(path);
     this.stale = true;
   }
@@ -110,6 +113,7 @@ export class CodeGraph {
     }
     if (!this.universe.has(path)) {
       this.universe.add(path);
+      if (hasPlatformSuffix(path)) this.hasPlatforms = true;
       this.stale = true;
     }
     if (!this.stale) this.link(path);
@@ -369,7 +373,8 @@ export class CodeGraph {
 
   /** Resolve an import even when the importing file has not been written yet. */
   resolve(from: string, specifier: string, among: ReadonlySet<string> = this.universe, sure = false): string | null {
-    const found = resolveAmong(from, specifier, among, this.aliases, this.universe, sure);
+    const platforms = among === this.universe ? this.hasPlatforms : true;
+    const found = resolveAmong(from, specifier, among, this.aliases, this.universe, sure, platforms);
     if (!found || specifier.includes('/') || !this.wraps(found)) return found;
     return this.resolve(from, specifier, new Set([...among].filter((path) => path !== found)), sure);
   }
@@ -382,7 +387,8 @@ export class CodeGraph {
 
   /** Every file an import names (multiple for React Native platform files). */
   resolveAll(from: string, specifier: string, among: ReadonlySet<string> = this.universe, sure = false): string[] {
-    const found = resolveAllAmong(from, specifier, among, this.aliases, this.universe, sure);
+    const platforms = among === this.universe ? this.hasPlatforms : true;
+    const found = resolveAllAmong(from, specifier, among, this.aliases, this.universe, sure, platforms);
     if (!found.length || specifier.includes('/') || !this.wraps(found[0]!)) return found;
     return this.resolveAll(from, specifier, new Set([...among].filter((path) => path !== found[0])), sure);
   }
@@ -519,8 +525,9 @@ export class CodeGraph {
           if (splitNodeId(resolved).symbol) found.push(resolved);
         }
       }
+      if (found.length) return found;
     }
-    return found.length ? found : [file];
+    return [file];
   }
 
   /** Every `(file, name)` an importer can write to reach this symbol: itself, its aliases, and re-exports of it. */

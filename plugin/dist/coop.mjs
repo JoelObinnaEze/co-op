@@ -1628,7 +1628,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.0.9+fb52080f74" : "dev";
+var BUILD = true ? "2.0.9+d17740b79a" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -2040,10 +2040,10 @@ function besideScript(from, specifier, has, declares) {
   const [file, init] = [`${module}.py`, "__init__.py"].map((name) => posix.join(posix.dirname(from), name));
   return file !== from && declares(file, specifier.slice(cut + 1)) && !has(init) ? file : null;
 }
-function resolveAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
-  return resolveAllAmong(from, specifier, candidates, aliases, known, sure)[0] ?? null;
+function resolveAmong(from, specifier, candidates, aliases, known = candidates, sure = false, platforms = true) {
+  return resolveAllAmong(from, specifier, candidates, aliases, known, sure, platforms)[0] ?? null;
 }
-function resolveAllAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
+function resolveAllAmong(from, specifier, candidates, aliases, known = candidates, sure = false, platforms = true) {
   if (from.endsWith(".go")) {
     const folder = goPackage(from, specifier, aliases.modules);
     return folder ? [folder] : [];
@@ -2064,8 +2064,10 @@ function resolveAllAmong(from, specifier, candidates, aliases, known = candidate
         if (file && !found.includes(file)) found.push(file);
       };
       add(EXTENSIONS.map((ext) => posix.join(base, `index${ext}`)).find((file) => candidates.has(file)));
-      for (const platform of PLATFORMS) {
-        add(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
+      if (platforms) {
+        for (const platform of PLATFORMS) {
+          add(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
+        }
       }
       return found;
     }
@@ -2134,17 +2136,19 @@ function resolveAllAmong(from, specifier, candidates, aliases, known = candidate
         add(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
       }
     }
-    if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
-      for (const platform of PLATFORMS) {
-        add(
-          EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file)) ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file))
-        );
-      }
-    } else if (compiledFrom.length) {
-      const stem = clean.slice(0, -extension.length);
-      if (!PLATFORMS.some((p) => stem.endsWith(p))) {
+    if (platforms) {
+      if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
         for (const platform of PLATFORMS) {
-          add(compiledFrom.map((source) => stem + platform + source).find((file) => candidates.has(file)));
+          add(
+            EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file)) ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file))
+          );
+        }
+      } else if (compiledFrom.length) {
+        const stem = clean.slice(0, -extension.length);
+        if (!PLATFORMS.some((p) => stem.endsWith(p))) {
+          for (const platform of PLATFORMS) {
+            add(compiledFrom.map((source) => stem + platform + source).find((file) => candidates.has(file)));
+          }
         }
       }
     }
