@@ -1607,7 +1607,7 @@ This is for whoever runs it, but for two sections that concern developers too: [
 
 #### Inviting and removing people
 
-Four commands say who may use the relay. In this guide `coop-server` is short for `node ~/.coop/coop-server.cjs`, or for the path of your copy when you did not run `install`. There is no command of that name, except in the container.
+These commands manage the relay's boards and who may use them. In this guide `coop-server` is short for `node ~/.coop/coop-server.cjs`, or for the path of your copy when you did not run `install`. There is no command of that name, except in the container.
 
 Run them on the relay's machine, as the user it runs as. They work on its database, whether it runs or not. If you start the relay by hand with `--db`, give them the same one.
 
@@ -1625,6 +1625,7 @@ After `--repo` goes the repository's address, as `git remote get-url origin` pri
 
 Later:
 
+- **A repository changes its address.** Run `coop-server move-repo github.com/acme/shop github.com/acme/store` on the relay. Use the old address first, in any form that `--repo` accepts. This moves decisions, notes, plans, checkouts and invitations, including when the relay is running. Anyone invited to either board will have access to the combined board. If a checkout is on both, its entries on the new board win. The old address closes within seconds, even with one team token. Each person runs `coop stop` in each clone, updates the remote (for example, `git remote set-url origin https://github.com/acme/store.git`) and starts a new session with the same invite or team token. Use the project remote instead of `origin` when working from a fork.
 - **Someone lost their secret, or you want to take a repository away.** `remove` and `invite` again under the same name. The person's checkouts and the notes waiting for them stay theirs.
 - **A new person comes.** Give them a name of their own, not the one of somebody you removed: the notes that wait under a name go to whoever has it. Upper and lower case do not tell two names apart.
 - **You removed someone.** What they left stays as for anyone who disconnects. Their plan and their lights (what they were changing) stay for 12 hours (`--offline-ttl-hours`), their notes for 7 days, their decisions for 180.
@@ -1728,7 +1729,7 @@ Run `install` again to change an option, or from a newer `coop-server.cjs` to up
 
 - The log is `journalctl --user -u coop-server`.
 - A user's services stop at logout unless they linger. `install` switches that on (`loginctl enable-linger`), or tells you the command when the system wants an administrator for it. `uninstall` leaves it on.
-- After a certificate renewal, run `systemctl --user kill -s HUP coop-server`.
+- After a certificate renewal, run `systemctl --user kill -s HUP coop-server`. For a certificate from certbot, [a hook](#a-certificate-from-lets-encrypt) does it.
 
 **macOS**
 
@@ -1882,11 +1883,11 @@ Without a certificate the relay speaks plain WebSocket. Everyone's secret (or th
 
 ```bash
 node packages/server/dist/coop-server.cjs --host 0.0.0.0 \
-  --tls-cert /etc/letsencrypt/live/relay.example.com/fullchain.pem \
-  --tls-key /etc/letsencrypt/live/relay.example.com/privkey.pem
+  --tls-cert /etc/coop-server/fullchain.pem \
+  --tls-key /etc/coop-server/privkey.pem
 ```
 
-- **The two files** are PEM: the certificate chain and its private key (`COOP_TLS_CERT`, `COOP_TLS_KEY`). Of the files of Let's Encrypt, these are `fullchain.pem` and `privkey.pem`. `cert.pem` has the certificate without the one that signed it: a browser mostly opens such a relay, and co-op cannot. The relay starts with it all the same, and its log and `install` say so. The relay does not start if only one is given, if one cannot be read, or if they are not a pair.
+- **The two files** are PEM: the certificate chain and its private key (`COOP_TLS_CERT`, `COOP_TLS_KEY`). Of the files of Let's Encrypt, these are `fullchain.pem` and `privkey.pem`, and the relay's user [may not read them](#a-certificate-from-lets-encrypt) where certbot keeps them. `cert.pem` has the certificate without the one that signed it: a browser mostly opens such a relay, and co-op cannot. The relay starts with it all the same, and its log and `install` say so. The relay does not start if only one is given, if one cannot be read, or if they are not a pair.
 - **Each plugin's address** then starts with `wss://` and names a host the certificate is for: `wss://relay.example.com:7667`.
 - **The relay is [a service](#the-relay-as-a-service).** Give `install` the same two options, and `--address`. On Windows they go into the `$options` of [the task](#on-each-system).
 - **In PowerShell**, write the command on one line, without the `\`.
@@ -1894,6 +1895,35 @@ node packages/server/dist/coop-server.cjs --host 0.0.0.0 \
 - **Certificate expiry** of the TLS certificate is written to the relay's log at start and after each `SIGHUP`, with a warning if the certificate has expired. A relay runs for months, so it looks at the certificate it uses once a day: from a fortnight before its end (or its last quarter, for a certificate that lasts a few days) the log says until when it is valid and that the relay has to be told once the files are renewed, with `SIGHUP` or by starting it again on Windows.
 - **A TLS-terminating proxy** in front of a plain relay works too. Invite someone before you start the relay, or start it with `--invited-only`. To a relay on loopback, whoever comes through a proxy on its machine is somebody on that machine, and with nobody invited it lets them in.
 - **A checkout cannot get in.** `coop status` says whether the certificate is not trusted, comes without the rest of its chain, is for another host name or has expired. It also says when the address has `ws://` and the relay speaks TLS, or the other way round.
+
+#### A certificate from Let's Encrypt
+
+certbot keeps its certificates in `/etc/letsencrypt/live`, which only the administrator can open, and the relay runs as an ordinary user. When it may not read a file, it says as which user it runs. Do not open that folder, and do not run the relay as root: let certbot hand the relay a copy after each renewal, and tell it to read the files again.
+
+This is for the relay [as a service](#the-relay-as-a-service) on Linux. Save these lines as `/etc/letsencrypt/renewal-hooks/deploy/coop-server`, with your own `user` and `live`:
+
+```sh
+#!/bin/sh
+# Whose service the relay is, and its certificate.
+user=relay
+live=/etc/letsencrypt/live/relay.example.com
+set -e
+# certbot runs this for each certificate that it renews.
+[ "$RENEWED_LINEAGE" = "$live" ] || exit 0
+install -d -m 755 /etc/coop-server
+install -m 400 -o "$user" "$live/fullchain.pem" "$live/privkey.pem" /etc/coop-server
+ask() { runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" systemctl --user "$@" coop-server; }
+if ask is-active --quiet; then ask kill -s HUP; fi
+```
+
+certbot runs it as root. Run it once yourself, for the certificate you have now:
+
+```bash
+sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/coop-server
+sudo RENEWED_LINEAGE=/etc/letsencrypt/live/relay.example.com /etc/letsencrypt/renewal-hooks/deploy/coop-server
+```
+
+Then, as the relay's user, give `install` the two copies, `--tls-cert /etc/coop-server/fullchain.pem --tls-key /etc/coop-server/privkey.pem`, and `--address`. Only that user and root can read them. After a renewal the relay's log says `TLS certificate and key read again`. To try that now, run the second command again.
 
 #### A certificate your machines do not trust
 
