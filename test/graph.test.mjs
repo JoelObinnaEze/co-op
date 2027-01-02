@@ -4799,6 +4799,42 @@ test("TypeScript, JavaScript: a name used in import('./map').then(...) is told w
   ]) assert.deepEqual(await use(code), [], code);
 });
 
+test('Python: a field read on self.order is told, where the class body gives order its type', async (t) => {
+  const order = 'from dataclasses import dataclass\n\n\n@dataclass\nclass Order:\n    total: int\n    note: str = ""\n';
+  const files = { 'shop/__init__.py': '', 'shop/order.py': order, 'shop/other.py': 'class Other:\n    total: int\n' };
+  const use = (text) => told(t, files, { 'shop/order.py': order.replace('total', 'amount') }, 'shop/mail.py', `from .order import Order\nfrom .other import Other\n\n\n${text}\n`);
+  const mail = (body, line, decorator = '') => `class Mail:\n    ${body}\n\n    ${decorator ? decorator + '\n    ' : ''}def text(self):\n        ${line}`;
+  // As today.
+  assert.deepEqual(await use('def text(order: Order):\n    return order.total'), ['Order.total']);
+  for (const text of [
+    mail('order: Order', 'return self.order.total'),
+    mail('order: Order', 'return self.order.total', '@property'),
+    mail('order: Order | None = None', 'return self.order.total'),
+    mail('order: Order', 'return [self.order.total + n for n in range(3)]'),
+    mail('orders: list[Order]', 'return sum(one.total for one in self.orders)'),
+    mail('orders: list[Order]', 'for one in self.orders:\n            print(one.total)'),
+    `@dataclass\n${mail('order: Order', 'return self.order.total')}`,
+  ]) assert.deepEqual(await use(text), ['Order.total'], text);
+  // Another type, or one that the text does not tell.
+  for (const text of [
+    mail('order: Other', 'return self.order.total'),
+    mail('order = None', 'return self.order.total'),
+    mail('order = Order()', 'return self.order.total'),
+    mail('order: Order', 'return [self.order.total for self in others]'),
+    mail('order: Order', 'self = other\n        return self.order.total'),
+    mail('order: Order', 'return self.order.total', '@staticmethod'),
+    mail('order: Order', 'return self.order.total', '@classmethod'),
+    mail('order: Order', 'return self.order.total', '@outer\n    @staticmethod'),
+    mail('order: Order', 'return self.order.note'),
+    mail('order: Order', 'return self.order.parent.total'),
+    mail('orders: list[Order]', 'return self.orders.total'),
+    mail('order: Order', 'return self.order.total if hasattr(self.order, "total") else 0'),
+    mail('order: Order\n\n    @property\n    def order(self): ...', 'return self.order.total'),
+    mail('order: Order', 'class Line:\n            def text(self):\n                return self.order.total'),
+    `order: Order = load()\n\n\n${mail('size: int', 'return self.order.total')}`,
+  ]) assert.deepEqual(await use(text), [], text);
+});
+
 test('Python: Annotated[Order, ...], tuple[Order, ...] and quotes inside an annotation say the type of a value', async (t) => {
   const order = 'from dataclasses import dataclass\n\n\n@dataclass\nclass Order:\n    total: int\n    note: str = ""\n';
   const use = (body) => told(t, { 'shop/__init__.py': '', 'shop/order.py': order }, { 'shop/order.py': order.replace('total', 'amount') }, 'shop/routes.py', `import typing\nfrom typing import Annotated, Literal, Optional, Tuple\n\nfrom .order import Order\n\n\n${body}\n`);
