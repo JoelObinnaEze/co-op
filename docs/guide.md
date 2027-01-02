@@ -74,7 +74,10 @@ Each message takes little of its context, the text its model reads: one line, or
 | It writes or edits code that needs a name which a teammate who shares code has removed | which names, and the way out |
 | It reads or edits a file with a [decision](#decisions), or edits code one step away from it in the graph | the decision, with who recorded it and when, once per session |
 | A teammate's note arrives | the note, quoted, with who sent it |
+| Its context is compacted | one short text, only if something it was told still stands: the files that do not merge, those it was stopped at and went on, and whose work its branch is built on |
 | It is about to end its turn, and since its last tool call one of these came up: a change of its own stopped merging with a sharing teammate's version; a note arrived; a teammate who shares no code went ahead with an overlapping edit | it is kept from finishing once and told; then it may finish |
+
+After a `/rewind` in Claude Code co-op does not know that the agent has lost what it was told, and does not say it again: ask it for `coop who`, which says who changes what, and `coop merge-check`, which says what does not merge.
 
 That is enough to start with. For the rarer cases, see [What an agent is told, in detail](#what-an-agent-is-told-in-detail).
 
@@ -223,7 +226,7 @@ What is the same for all of them but Claude Code:
 - **A message for you alone**, such as that co-op is not connected, goes through the agent, which is asked to tell you. Only Codex has a line for you, as Claude Code does.
 - **The hooks need `node`** on the `PATH` the agent starts with. Without it, in OpenCode, Antigravity, Amp and Cline, co-op says nothing and every call goes through. For the others see the last row of [When it does not connect](#when-it-does-not-connect).
 - **The rule that lets it run `coop` without asking** counts for `coop adopt` and `coop restack` too. Each section says how to approve those two yourself, where the agent has a way.
-- **OpenCode, Antigravity, Amp and Junie do not say when a session is over.** Your task stays on the board until the [daemon](#how-it-works) stops, 30 minutes after the last call.
+- **OpenCode, Antigravity, Amp and Junie do not say when a session is over.** Your task stays on the board until the [daemon](#how-it-works) stops, 30 minutes after the last call, and with unmerged changes as long as those.
 - **On Windows** the `coop` script of a setup prompt needs Git Bash, or a `coop.cmd`: see [On Windows](#on-windows).
 - **"Not yet" in the last column** means that nobody has tried it in a live session. The test suite replays calls in the shape the agent sends them. The last line of each section says where that shape comes from.
 
@@ -286,7 +289,7 @@ A team does not have to update on one day. **Update the relay first**, then peop
 - **Up to 1.5, a relay or a plugin passes on only 40 of the files that a branch took from a teammate's.** With more of them, merge the teammate's branch first, as `coop adopt` says, until all are updated.
 - **1.3 does not take the relay's address from an invite.** Set `server_url` as well, or update.
 - **1.2 and earlier may be on another board.** 1.3 changed how a board is named for addresses with capital letters or ssh aliases, and for Azure DevOps or Bitbucket Server. [Forks](#working-from-forks) that the project lists are on its board from 1.4.1 on.
-- **In 2.x two things never change.** One is the protocol number: a relay refuses a checkout with another one. The other is how a board gets its name from the repository's address: with two names, two people sit on two boards.
+- **In 2.x two things never change.** One is the protocol number: a relay refuses a checkout with another one. The other is how a board gets its name from the repository's address: with two names, two people sit on two boards. One kind of address is an exception: up to 2.0.9, a repository of a group named `scm` on GitLab, such as `gitlab.com/scm/team/repo`, shared the board of another repository. After the update it has its own. Such a team updates on one day, and with invites whoever runs the relay opens the repository again with `coop-server allow`.
 - **On one machine, update every agent together and restart them**: the agents in one checkout share its background process. In a session still open on 1.4.1 or older, `coop restack` changes nothing and says to start a new one. The first session on 1.5 or later does not take over a plan or task list saved by 1.4.1 or older: teammates see them again when your agent writes new ones. One on 2.0.3 or later keeps the tasks of a plan saved by 2.0.2 or older, not its title, text and planned files. A task list begun on 1.5 or 1.6 goes on, but those versions did not save which task is which: if one was deleted from it, or two sessions had a list, teammates may see the wrong task as done.
 
 ### Trying it alone
@@ -452,7 +455,7 @@ The block names up to three teammates, each with the branch, up to four changed 
 
 First come those who changed a file that this branch changed too and with whom no [trial merge](#when-an-edit-is-stopped) can be made. Then come the others who share a file with it, then who is online.
 
-- **When it comes:** at the first prompt. If the session started that very moment and the board had not arrived, at the first tool call.
+- **When it comes:** at the first prompt. If the session started that very moment and the board had not arrived, at the first tool call. At a later prompt it names only who was given another task since: it may be the one you are giving.
 - **Its own branch changes one of those files too**, and the teammate is offline or does not share code. No [trial merge](#when-an-edit-is-stopped) can be made then. The block says so, for the agent to repeat in its final answer.
 - **Work that is on `main` and in this branch by now** is not named, also while its author has not fetched yet. co-op knows it by its commits, in the last 500 of `main`. After a squash only its author's checkout can tell, so of someone offline the block says what was unmerged "when they went offline".
 
@@ -1018,7 +1021,7 @@ co-op reads the file as it would be after the edit, and the files this checkout 
 - A member used on the element of a list or array in `for (var line : order.lines())` or `foreach (var line in order.Lines)`, when the declaration gives its element type.
 - In C#, also what an initializer sets: `new Ledger { Name = "a" }`.
 - An `@Override` or `override` of a method that is gone.
-- In Java, a method that a class here has from the class it is made on, when it is called as `check(order)`, `this.check(order)` or `super.check(order)`, in the class that is made on it or in one made on that. co-op says nothing when the class writes an interface beside that one, when a class around the place has a method of that name, when a static import brings one, or may because the class of its `*` is not in the repository, when two of the classes around the place have a base, or in `new Other() { ... }` and in an enum.
+- In Java, a method that a class here has from the class it is made on, when it is called as `check(order)`, `this.check(order)` or `super.check(order)`, in the class that is made on it or in one made on that. co-op says nothing when an interface that the class writes beside that one has a method of that name, or may because it is not in the repository, when a class around the place has a method of that name, when a static import brings one, or may because the class of its `*` is not in the repository, when two of the classes around the place have a base, or in `new Other() { ... }` and in an enum.
 
 **Rust**
 
@@ -1165,7 +1168,7 @@ Rarer cases:
 
 - **Your task needs a file at that very path.** Keep it, or write it again later. From here on it counts as a new file of yours, and merges.
 - **You want one deletion only.** `coop adopt <file> --from bob` takes it in the same way.
-- **You have taken the file from him already**, by its old or its new name. An edit of the old one is stopped even where git would carry it over.
+- **You have taken the file from him already, by its new name.** An edit of the old one is stopped: with both in your branch, git does not carry it over.
 - **A third teammate built on his move, and changed the same lines there.** The edit is stopped, although it merges with bob's version.
 - **He renamed a folder, and you added a file to it.** git stops at that file, and leaves it to a person where it goes. Your agent is kept from finishing, once, and told so. When you changed no other file that he moved or deleted, co-op says nothing of it.
 - **His branch is built on yours.** Yours is merged first, so your agent is not held at the end of its turn: his carries the change over.
@@ -1491,7 +1494,7 @@ co-op never writes your secret to disk, never shows it, and never sends it to an
 - Names of the declarations (functions, classes and so on) that changed in TypeScript, JavaScript, Python, Go, Java, C# and Rust files, and in the `<script>` parts of `.vue` and `.svelte` files. They come from the [code graph](#the-code-graph), and never include a name shaped like a key or a token. A test that is a call, such as `it('adds two', ...)`, goes by a short hash of its title and of those around it, never by the title. For any other file, for a file whose name says it holds secrets, and for one [that a git filter keeps in another form](#files-that-a-git-filter-keeps-in-another-form), only its path.
 - The ids (hashes) of a branch's own newest commits, at most 50, and which of them last changed each file, and when; with a request for a teammate's version, to try the merge or to take it, also that of the commit of `main` the branch starts from, and with the answer that of the newest of your commits that this `main` has.
 - Whose work a branch is built on, or is taking at that moment, with the name of the branch it was taken from.
-- Plans, task lists and the current prompt, unless switched off. With a plan that names files, unless a subagent wrote it, goes a short hash of its session's id, by which co-op knows a session's own plan in another worktree. co-op never sends the id itself.
+- Plans, task lists and the current prompt, after a short one also the task it goes on with, unless switched off. With it goes a mark that this version of co-op does so, the same for everybody. With a plan that names files, unless a subagent wrote it, goes a short hash of its session's id, by which co-op knows a session's own plan in another worktree. co-op never sends the id itself.
 - Decisions and notes.
 - File contents and diffs, only from checkouts that switched code sharing on, and then only in passing: in memory, never written to its database.
 
@@ -1575,7 +1578,7 @@ co-op has no server of its own. The relay is a program on a machine of yours, an
 | --- | --- | --- | --- |
 | **Who may use the relay** ([how](#inviting-and-removing-people)): name, repositories, a hash of the secret, when the access was made and last used | the relay's database | as long as the database | `coop-server remove` ends an access; its row stays |
 | **What a checkout is changing** ([in full](#what-the-relay-sees)): the person's name, the branch, file paths, names of declarations, ids of commits | the relay's database, and the memory of co-op's background process at each teammate on that repository's board | while the checkout is connected, and 12 hours after (`--offline-ttl-hours`) | no switch: it is what the board is for |
-| **The current prompt**, at most 200 characters of it; with more sessions open in the checkout, of up to three of them together | the same | until the next one, or as above | `"share_prompt": false` in `~/.coop/config.json` ([Settings](#settings)) |
+| **The current prompt**, after one under 100 characters also the task it goes on with; 200 characters in all, with more sessions open in the checkout of up to three of them together | the same | until the next one, or as above. The task of a closed session stays while its branch has unmerged changes | `"share_prompt": false` in `~/.coop/config.json` ([Settings](#settings)) |
 | **Plans and task lists**, and a short hash of the id of the session that made the plan | the same | until the next one, or as above | `"share_plan": false` in the same file |
 | **Notes** between checkouts | the same | 7 days | no switch: they exist only when an agent or a person runs `coop msg send` |
 | **[Decisions](#decisions)** | the same | 180 days, and at most 2,000 for a repository | `coop decisions forget <id>` |
