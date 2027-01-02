@@ -6067,7 +6067,8 @@ function formsOf(root, java, needs) {
             if (!found.get(name2)?.some((form) => form.max === 0)) add2(name2, { params: [], min: 0, max: 0 });
           }
         }
-        if (/^(class|record|struct|union)_declaration$/.test(child.type) && (found.get(maker)?.length === makers || child.type === "struct_declaration" || child.type === "union_declaration")) add2(maker, { params: [], min: 0, max: 0, made: true });
+        if (/^(class|record|struct)_declaration$/.test(child.type) && (found.get(maker)?.length === makers || child.type === "struct_declaration")) add2(maker, { params: [], min: 0, max: 0, made: true });
+        if (child.type === "union_declaration") add2(maker, { params: ["value"], min: 0, max: 1, made: true });
       } else if (AROUND.has(child.type) || child.type.endsWith("namespace_declaration")) visit(child, owner);
     }
   };
@@ -6113,6 +6114,9 @@ function usesOf2(root, java, info2) {
         const written = item.childForFieldName("dimensions") ? null : type;
         bind(names, item.childForFieldName("name")?.text, written?.text === "var" ? typeOf(java ? item.childForFieldName("value") : named(item).at(-1)) : typeName(written), written);
       }
+    } else if (type?.text === "var" && node.type === "resource") {
+      const name2 = node.childForFieldName("name");
+      if (name2?.type === "identifier") bind(names, name2.text, typeOf(node.childForFieldName("value")));
     } else if (type?.text === "var" && node.type === (java ? "enhanced_for_statement" : "foreach_statement")) {
       const source = node.childForFieldName(java ? "value" : "right");
       const name2 = node.childForFieldName(java ? "name" : "left");

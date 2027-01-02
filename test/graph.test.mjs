@@ -4067,6 +4067,7 @@ test('C#: a union is a type, with what is written in it', async (t) => {
   const shows = 'class Report { string Show(Pet pet, Pet.Box box) => pet.Tag + Pet.Of("a"); }';
   assert.deepEqual(await use(shows, record, union), [], 'a record that became a union');
   assert.deepEqual(await use('class Report { object Show(Pet pet) => pet.Value; }', file('public record Pet(object Value);'), union), [], 'Value, which every union has');
+  assert.deepEqual(await use('class Report { Pet Make(Cat cat) => new Pet(cat); }', file('public class Pet { public Pet(Cat cat) { } public Pet(Dog dog) { } }'), union), [], 'a constructor for each of its types');
   assert.deepEqual(await use('class Report { void Show(Zoo.Pet pet) { } }', file('public class Zoo { public class Pet { } }'), file('public class Zoo { public union Pet(Cat, Dog); }')), [], 'a union inside a class');
 
   // It is not.
@@ -4079,4 +4080,27 @@ test('C#: a union is a type, with what is written in it', async (t) => {
   for (const types of ['Cat, Dog', 'Dog?, Cat', 'Cat, List<Dog>']) assert.deepEqual(await use(`public union Mine(${types});`, record, hound), ['Dog'], types);
   assert.deepEqual(await use('public union Mine(Cat, int) { public string Show(Cat cat) => cat.Name; }', record, record.replace('Cat(string Name)', 'Cat(string Nick)')), ['Cat.Name']);
   assert.deepEqual(await use('public union Mine(Cat, Dog) : IPet { public string Speak() => ""; }', 'namespace Shop;\npublic interface IPet { string Speak(); }\n', 'namespace Shop;\npublic interface IPet { string Speak(); object? Value { get; } }\n'), [], 'Value satisfies an interface member');
+});
+
+test('Java: var between the parentheses of a try has the type of its value', async (t) => {
+  const ledger = 'package shop;\npublic class Ledger implements AutoCloseable {\n  public static Ledger open() { return null; }\n  public int total() { return 1; }\n  public int due;\n  public void close() { }\n}\n';
+  const files = { 'shop/Ledger.java': ledger, 'shop/Desk.java': 'package shop;\npublic class Desk implements AutoCloseable { public Ledger ledger() { return null; } public int total() { return 1; } public void close() { } }\n' };
+  const use = (code, from = 'total', to = 'sum') => told(t, files, { 'shop/Ledger.java': ledger.replaceAll(from, to) }, 'shop/Report.java', `package shop;\nclass Report { Ledger own; void f(Desk desk, java.util.List<Ledger> all) { ${code} } }\n`);
+  // As today.
+  assert.deepEqual(await use('try (Ledger ledger = Ledger.open()) { ledger.total(); }'), ['Ledger.total']);
+  assert.deepEqual(await use('var ledger = Ledger.open(); ledger.total();'), ['Ledger.total']);
+
+  for (const resource of ['var ledger = Ledger.open()', 'var ledger = new Ledger()', 'final var ledger = desk.ledger()', 'var ledger = own', 'var other = new Desk(); var ledger = other.ledger()']) {
+    assert.deepEqual(await use(`try (${resource}) { ledger.total(); }`), ['Ledger.total'], resource);
+  }
+  assert.deepEqual(await use('try (var ledger = Ledger.open()) { ledger.due = 1; }', 'due', 'owed'), ['Ledger.due']);
+
+  // The text does not give the type, it is another, or nothing of it is gone.
+  for (const code of [
+    'try (var ledger = all.get(0)) { ledger.total(); }',
+    'try (var ledger = new Desk()) { ledger.total(); }',
+    'try (var one = Ledger.open()) { one.close(); } try (var one = new Desk()) { one.total(); }',
+    'try (own) { own.close(); }',
+  ]) assert.deepEqual(await use(code), [], code);
+  assert.deepEqual(await use('try (var ledger = Ledger.open()) { ledger.total(); }', 'due', 'owed'), []);
 });

@@ -280,7 +280,9 @@ function formsOf(root: Node, java: boolean, needs: Map<string, string[] | null>)
             if (!found.get(name)?.some((form) => form.max === 0)) add(name, { params: [], min: 0, max: 0 });
           }
         }
-        if (/^(class|record|struct|union)_declaration$/.test(child.type) && (found.get(maker)?.length === makers || child.type === 'struct_declaration' || child.type === 'union_declaration')) add(maker, { params: [], min: 0, max: 0, made: true });
+        if (/^(class|record|struct)_declaration$/.test(child.type) && (found.get(maker)?.length === makers || child.type === 'struct_declaration')) add(maker, { params: [], min: 0, max: 0, made: true });
+        // `new Pet(cat)`: a union has a constructor for each of its types, and the empty one of a struct.
+        if (child.type === 'union_declaration') add(maker, { params: ['value'], min: 0, max: 1, made: true });
       } else if (AROUND.has(child.type) || child.type.endsWith('namespace_declaration')) visit(child, owner);
     }
   };
@@ -342,6 +344,9 @@ function usesOf(root: Node, java: boolean, info: FileInfo): Use[] {
         const written = item.childForFieldName('dimensions') ? null : type;
         bind(names, item.childForFieldName('name')?.text, written?.text === 'var' ? typeOf(java ? item.childForFieldName('value') : named(item).at(-1)) : typeName(written), written);
       }
+    } else if (type?.text === 'var' && node.type === 'resource') {
+      const name = node.childForFieldName('name');
+      if (name?.type === 'identifier') bind(names, name.text, typeOf(node.childForFieldName('value')));
     } else if (type?.text === 'var' && node.type === (java ? 'enhanced_for_statement' : 'foreach_statement')) {
       const source = node.childForFieldName(java ? 'value' : 'right');
       const name = node.childForFieldName(java ? 'name' : 'left');
