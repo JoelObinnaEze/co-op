@@ -670,7 +670,8 @@ The files both sides changed are tried once more when an agent is about to finis
 
 - **A file checked out with CRLF** is given to teammates with LF when git stores it so.
 - **A new file that gets its line ends only from `.gitattributes`**, without `core.autocrlf`, is given as it is on disk.
-- **A branch changes the line ends of a whole file as git stores it**, from LF to CRLF or back. Trials compare the text without its line ends. So a trial can say that it merges where `git merge` conflicts.
+- **One of you has LF in a file that git stores with CRLF**, for example because an agent wrote the whole file anew. To git every line of it has changed, so it conflicts with any other change to the file. co-op says so, and whose line ends are the reason.
+- **Two cases are not seen**, and there a trial can say that it merges where `git merge` conflicts: a branch that commits CRLF into a file that git stores with LF, and a file that git stores with CRLF although `.gitattributes` has `text` or `eol` for it.
 
 **What is asked for, and how often**
 
@@ -988,7 +989,7 @@ co-op reads the file as it would be after the edit, and the files this checkout 
 - Fields of an imported dataclass, of an imported class with annotated attributes, or of a pydantic model whose only base is `BaseModel` imported from `pydantic` (without aliases, `alias_generator`, or an `extra` other than `"forbid"`, `"ignore"`, `Extra.forbid`, or `Extra.ignore` in its configuration). They are read on a value annotated with it (`loan.due` where `loan: Loan`), an element of a `list[Loan]` or a `tuple[Loan, ...]` in a `for`, or a value made by it (`loan = Loan(...)`). A type inside `Annotated[Loan, ...]`, `Optional[Loan]` or quotes (`list["Loan"]`) is read as that type. Or they are given to it by name (`Loan(due=...)`).
 - Methods and attributes of an imported class that has no base class and no decorator: `loan.renew()`, and `loan.due` where a method of the class sets `self.due`. They are read on the same values as the fields above, or on the class itself (`Loan.parse(text)`).
 - Members and methods of an imported enum, read on the enum itself: `Status.ACTIVE`. Its only base is `Enum`, `IntEnum`, `StrEnum`, `Flag` or `IntFlag` of the standard library, alone or with `str` or `int` beside it.
-- The parameters a function now requires or no longer has, against what each call gives by position and by name.
+- The parameters a function now requires or no longer has, against what each call gives by position and by name. Of a class they are those of its own `__init__`: `Loan(book, days=3)`.
 
 **Go**
 
@@ -1081,8 +1082,10 @@ It compares syntax, and is narrow on purpose: where the text alone does not tell
 
 **Python**
 
-- A class with a base class, or whose attributes are made by code. The exceptions are an enum as described above, when it has no decorator and its file calls no `setattr()` on it, and a pydantic `BaseModel` as described above, when it has no decorator, aliases, `alias_generator`, or `extra` other than `"forbid"`, `"ignore"`, `Extra.forbid`, or `Extra.ignore`.
+- What a class has (its fields, methods and attributes) when it has a base class, or when they are made by code. The exceptions are an enum as described above, when it has no decorator and its file calls no `setattr()` on it, and a pydantic `BaseModel` as described above, when it has no decorator, aliases, `alias_generator`, or `extra` other than `"forbid"`, `"ignore"`, `Extra.forbid`, or `Extra.ignore`.
 - A function with a decorator, `*args` or `**kwargs`, and a call with `*` or `**`.
+- What a call of a class asks for, when the class or its `__init__` has a decorator (a dataclass has one), when it has a `__new__` or a metaclass other than `ABCMeta`, when it is an enum, or when it has its `__init__` from a base class.
+- A parameter that a method now requires.
 - A method or an attribute of a class, in these cases:
   - It is a method of a dataclass or of a pydantic model: of these only the fields are compared.
   - The class has a `__new__`, `__getattr__` or `__slots__`, an `if` or a loop in its body, or it or its file makes attributes by code (`setattr()`, `__dict__`).
@@ -1536,7 +1539,7 @@ co-op has no server of its own. The relay is a program on a machine of yours, an
 | --- | --- | --- | --- |
 | **Who may use the relay** ([how](#inviting-and-removing-people)): name, repositories, a hash of the secret, when the access was made and last used | the relay's database | as long as the database | `coop-server remove` ends an access; its row stays |
 | **What a checkout is changing** ([in full](#what-the-relay-sees)): the person's name, the branch, file paths, names of declarations, ids of commits | the relay's database, and the memory of co-op's background process at each teammate on that repository's board | while the checkout is connected, and 12 hours after (`--offline-ttl-hours`) | no switch: it is what the board is for |
-| **The current prompt**, at most 200 characters of it | the same | until the next one, or as above | `"share_prompt": false` in `~/.coop/config.json` ([Settings](#settings)) |
+| **The current prompt**, at most 200 characters of it; with more sessions open in the checkout, of up to three of them together | the same | until the next one, or as above | `"share_prompt": false` in `~/.coop/config.json` ([Settings](#settings)) |
 | **Plans and task lists**, and a short hash of the id of the session that made the plan | the same | until the next one, or as above | `"share_plan": false` in the same file |
 | **Notes** between checkouts | the same | 7 days | no switch: they exist only when an agent or a person runs `coop msg send` |
 | **[Decisions](#decisions)** | the same | 180 days, and at most 2,000 for a repository | `coop decisions forget <id>` |
