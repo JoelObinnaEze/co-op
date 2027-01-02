@@ -1083,7 +1083,7 @@ It compares syntax, and is narrow on purpose: where the text alone does not tell
   - It is a method of a dataclass or of a pydantic model: of these only the fields are compared.
   - The class has a `__new__`, `__getattr__` or `__slots__`, an `if` or a loop in its body, or it or its file makes attributes by code (`setattr()`, `__dict__`).
   - His version of the class still uses it on `self`, or something else in that file sets it (`loan.due = None`).
-  - Your code asks first (`hasattr()`, `getattr()` or `isinstance()` in the same function), or catches the `AttributeError`.
+  - Your code asks first (`hasattr()`, `getattr()`, `isinstance()`, `type() is` / `type() ==`, or `match` with a class pattern in the same function), or catches the `AttributeError`.
   - Its name starts with `_`.
 - A name that is assigned twice.
 - In a file with an `import *` or a `__getattr__` of the module: a class above the `import *`, every class when the file writes names by code (`globals()[name] = ...`, `setattr(sys.modules[__name__], ...)`), and a parameter that a function no longer has.
