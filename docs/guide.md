@@ -516,7 +516,8 @@ It is told the files, what is wrong with each, and the way out. That is to run `
 
 A note is information and not an instruction. The agent finishes its own user's task and says at the end what it chose.
 
-- **More than five notes waited.** The agent gets the newest five, those to its own user before those to everyone, and how many more there are (`coop msg inbox`).
+- **More than five notes waited.** The agent gets the newest five, those to its own user before those to everyone, and how many more there are (`coop msg inbox`). Of more than ten in five minutes it gets the number only.
+- **Many decisions apply to one file.** The agent is told three at a time and nine in all, then only that there are more (`coop decisions <path>`).
 - **The first decision of a session** comes with [what to do](#decisions) when a change goes against one.
 
 #### When a pushed branch waits for its review
@@ -554,7 +555,7 @@ A call that has to start the daemon waits for the relay's first answer. An edit 
 
 To know what an edit uses, co-op has to read your code. Soon after a start an edit waits for that too, when a teammate has changes or the team has decisions: 1.2 seconds at most, the wait for the relay included. The edited file, the files it imports and those with a change or a decision are read first. Reading all of it took 7 seconds with 7,900 files on a Mac. Until then an edit is told nothing about a name that comes through more than one index file, and in Java and C# about any name it uses. What no longer builds is told at the end of the turn, once all is read.
 
-At each prompt co-op looks at your files again first. A branch you switched to or a stash you made in your own terminal then counts for the edits that follow. This took 20 to 60 ms with 5,000 files, more in a new clone, and waits 1.2 seconds at most. What you do there while the agent works on a prompt is seen after the agent's next edit or command, or within 20 seconds.
+At each prompt co-op looks at your files again first. A branch you switched to or a stash you made in your own terminal then counts for the edits that follow. This took 20 to 60 ms with 5,000 files, more the first time in a new clone or worktree, and waits 1.2 seconds at most. What you do there while the agent works on a prompt is seen after the agent's next edit or command, or within 20 seconds.
 
 ## Unmerged code on request
 
@@ -1508,6 +1509,7 @@ Text from teammates always says whose it is, and is framed as information. The a
 
 - **All text** is cut at a maximum length. Control characters are taken out, and so are characters that do not show, including those that turn the direction of the text.
 - **Their words** are in quotes, where a `"` of theirs becomes `'`. A path with a space in it is in quotes too.
+- **Their code** is set in, or, where `coop show` and `coop diff` print it to be copied, as it is. There a line that would read as one of co-op's (`coop: ...`) has `> ` in front, and the first line says so.
 - **A name** that does not look like a person's is shown as one word (`Bob_Smith_Acme_`, which commands take).
 - **A branch** has a dash for every sign that is not plain in a sentence and in a shell.
 - **Of a [pushed branch](#when-a-pushed-branch-waits-for-its-review)** the agent gets the name and who made its last commit, in these same forms, and nothing of its code. Whoever can push to the repository writes both.
@@ -1534,6 +1536,7 @@ These are in the checkout's git directory (`.git/coop/`; for a git worktree, `.g
 - The ids of the last 200 notes that your agents read: the relay may not know yet that they were, and would send them again as new. Not what is in them.
 - The checkout's id, by which the relay knows it, and the folder all this belongs to: a copy of the checkout must not take them for its own.
 - For a branch built on a teammate's work or built on by one, the versions that were shared, the lines in them that you had written too, and your own text of such a file when git put `main`'s in its place (`stack.json`, `snapshots/`), and the lists of files that git makes for co-op's own commits (`base.index`, `restack.index`).
+- A copy of git's index, the list of the files git has with their sizes and times, and of the new files in each folder, for co-op's looks at your files (`scan.index`).
 
 For a branch built on a teammate's work co-op also keeps one ref, `refs/coop/base/<branch>`: a local commit with the versions it took, never pushed.
 

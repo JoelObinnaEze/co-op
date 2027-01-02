@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { before, test } from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -329,6 +329,17 @@ test('decisions are told once each, a few at a time, with one framing line in th
   assert.equal(second[0], 'coop: decision about `main` in src/c.ts, which uses `run` (by alice, 3 days ago, 1 commit to that file since): "Calls run once."');
   assert.equal(second.length, 1, 'the framing came with the first');
   assert.equal(noteDecisions(s, hits, NOW), undefined);
+
+  // As the daemon asks: without those it was told, the newest first.
+  let left = Array.from({ length: 14 }, (_, i) => ({ ...hits[1], decision: decision(`m${i}`, 'src/m.ts', `Number ${i}.`) }));
+  const read = (more = []) => {
+    left = [...more, ...left].filter((hit) => !s.seen.has(`decision|${hit.decision.id}`));
+    return noteDecisions(s, left, NOW)?.match(/Number \d+|more decisions/g)?.length;
+  };
+  assert.deepEqual([read(), read(), read(), read(), read()], [4, 4, 4, undefined, undefined], 'nine in all, and with the last of them that there are more');
+  const newer = { ...hits[1], decision: decision('m14', 'src/m.ts', 'A newer one.') };
+  const other = { ...hits[1], decision: decision('n1', 'src/n.ts', 'Number 1 of another file.') };
+  assert.equal(read([newer, other]), 2, 'another file has its own, and of a newer one it is said that there is more');
 });
 
 test('the picture holds what is lit or decided, and what is one step away from it', async () => {
@@ -3612,6 +3623,35 @@ test('past the number of files that are read, an import still leads to the file 
   writeFileSync(join(root, 'z/price.ts'), 'export const cost = 1;\n');
   await sync();
   assert.equal(graph.code.symbol('z/price.ts#price'), null);
+});
+
+test('a file that is again as it was before its last change, as after a switch of branch and back, is not parsed again (#1081)', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'coop-again-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  const [one, two] = ['export const one = 1;\n', 'export const two = 2;\n'];
+  const parsed = [];
+  let loaded = false;
+  const loadGrammars = async () => {
+    const first = !loaded;
+    loaded = true;
+    return first;
+  };
+  const graph = new LocalGraph({ root }, { ...graphModule, loadGrammars }, (path, text) => (parsed.push(text), loaded ? extract(path, text) : null), () => {});
+  // A time of its own for each, as a switch of branch gives them.
+  const names = (text, at) => {
+    writeFileSync(join(root, 'a.ts'), text);
+    utimesSync(join(root, 'a.ts'), at, at);
+    graph.refresh('a.ts');
+    return graph.code.file('a.ts')?.symbols.map((symbol) => symbol.name);
+  };
+  assert.equal(names(one, 1), undefined, 'its language is not there yet');
+  await graph.sync();
+  assert.deepEqual(names(one, 2), ['one']);
+  assert.deepEqual(names(two, 3), ['two']);
+  assert.deepEqual(names(one, 4), ['one']);
+  assert.deepEqual(names(two, 5), ['two']);
+  assert.deepEqual(parsed, [one, one, two]);
 });
 
 test('a name behind `export *` is gone when no file the index leads to gives it, and never when one cannot be told', async (t) => {
