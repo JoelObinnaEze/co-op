@@ -6110,6 +6110,9 @@ function usesOf2(root, java, info2) {
         const written = item.childForFieldName("dimensions") ? null : type;
         bind(names, item.childForFieldName("name")?.text, written?.text === "var" ? typeOf(java ? item.childForFieldName("value") : named(item).at(-1)) : typeName(written), written);
       }
+    } else if (type?.text === "var" && node.type === "resource") {
+      const name2 = node.childForFieldName("name");
+      if (name2?.type === "identifier") bind(names, name2.text, typeOf(node.childForFieldName("value")));
     } else if (type?.text === "var" && node.type === (java ? "enhanced_for_statement" : "foreach_statement")) {
       const source = node.childForFieldName(java ? "value" : "right");
       const name2 = node.childForFieldName(java ? "name" : "left");

@@ -339,6 +339,9 @@ function usesOf(root: Node, java: boolean, info: FileInfo): Use[] {
         const written = item.childForFieldName('dimensions') ? null : type;
         bind(names, item.childForFieldName('name')?.text, written?.text === 'var' ? typeOf(java ? item.childForFieldName('value') : named(item).at(-1)) : typeName(written), written);
       }
+    } else if (type?.text === 'var' && node.type === 'resource') {
+      const name = node.childForFieldName('name');
+      if (name?.type === 'identifier') bind(names, name.text, typeOf(node.childForFieldName('value')));
     } else if (type?.text === 'var' && node.type === (java ? 'enhanced_for_statement' : 'foreach_statement')) {
       const source = node.childForFieldName(java ? 'value' : 'right');
       const name = node.childForFieldName(java ? 'name' : 'left');
