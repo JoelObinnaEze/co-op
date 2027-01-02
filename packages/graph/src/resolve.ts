@@ -103,6 +103,9 @@ function rustModule(from: string, specifier: string, candidates: ReadonlySet<str
   return at;
 }
 
+/** A Vue or Svelte file. Of it only the `<script>` parts are read. */
+export const COMPONENT = /\.(vue|svelte)$/i;
+
 const EXTENSIONS = ['.ts', '.tsx', '.d.ts', '.js', '.jsx', '.mts', '.mjs', '.cts', '.cjs'];
 const PLATFORMS = ['.ios', '.android', '.native', '.web'] as const;
 /** Whether a path carries a React Native platform suffix (e.g. `Button.ios.tsx`). */
@@ -185,21 +188,25 @@ export function resolveAllAmong(from: string, specifier: string, candidates: Rea
     return mod ? [mod] : [];
   }
   if (byNamespace(from)) return [];
+  const first = (path: string): string | undefined => {
+    const extension = EXTENSIONS.find((extension) => candidates.has(path + extension));
+    return extension && path + extension;
+  };
   const bases: string[] = [];
   const python = from.endsWith('.py');
   if (specifier === '.' || specifier === '..' || specifier.startsWith('./') || specifier.startsWith('../')) {
     const base = posix.join(posix.dirname(from), specifier);
     // A relative import of the directory itself cannot name a file beside it.
-    if (EXTENSIONS.includes(posix.extname(from)) && /\/$|(?:^|\/)\.\.?$/.test(specifier)) {
+    if ((EXTENSIONS.includes(posix.extname(from)) || COMPONENT.test(from)) && /\/$|(?:^|\/)\.\.?$/.test(specifier)) {
       if (base === '..' || base.startsWith('../')) return [];
       const found: string[] = [];
       const add = (file: string | undefined) => {
         if (file && !found.includes(file)) found.push(file);
       };
-      add(EXTENSIONS.map((ext) => posix.join(base, `index${ext}`)).find((file) => candidates.has(file)));
+      add(first(posix.join(base, 'index')));
       if (platforms) {
         for (const platform of PLATFORMS) {
-          add(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
+          add(first(posix.join(base, `index${platform}`)));
         }
       }
       return found;
@@ -268,20 +275,17 @@ export function resolveAllAmong(from: string, specifier: string, candidates: Rea
     const compiledFrom = COMPILED_FROM[extension] ?? [];
     if (candidates.has(clean)) add(clean);
     else {
-      const direct = EXTENSIONS.map((ext) => clean + ext).find((file) => candidates.has(file));
+      const direct = first(clean);
       if (direct) add(direct);
       else {
         const compiled = compiledFrom.map((source) => clean.slice(0, -extension.length) + source).find((file) => candidates.has(file));
-        add(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
+        add(compiled ?? first(`${clean}/index`));
       }
     }
     if (platforms) {
       if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
         for (const platform of PLATFORMS) {
-          add(
-            EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file))
-            ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file)),
-          );
+          add(first(clean + platform) ?? first(`${clean}/index${platform}`));
         }
       } else if (compiledFrom.length) {
         const stem = clean.slice(0, -extension.length);

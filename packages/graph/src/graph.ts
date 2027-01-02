@@ -272,11 +272,6 @@ export class CodeGraph {
     const folder = info.package ? packageFolder(path) : null;
 
     const imports = new Map<string, RawTarget[]>();
-    const addImport = (key: string, target: RawTarget) => {
-      let list = imports.get(key);
-      if (!list) imports.set(key, (list = []));
-      if (!list.some((t) => t.file === target.file && t.name === target.name)) list.push(target);
-    };
     entry.fileOut = [];
     /** What the file uses as a whole: its imports, but the names it only passes on (Rust `pub use`). */
     const fileUses: RawTarget[] = [];
@@ -289,7 +284,7 @@ export class CodeGraph {
     for (const item of info.imports) {
       if (info.sees) {
         const target = { file: language, name: rootSymbol(item.imported) };
-        addImport(item.local, target);
+        imports.set(item.local, [target]);
         entry.fileOut.push(target);
         fileUses.push(target);
         continue;
@@ -297,12 +292,13 @@ export class CodeGraph {
       // Python: `from pkg import mod` names a module when there is one.
       const module = /\.(py|rs)$/.test(path) && item.imported !== '*' ? this.resolve(path, `${item.from}${path.endsWith('.py') ? '/' : '::'}${item.imported}`) : null;
       const files = module ? [module] : this.resolveImports(path, item);
-      if (!files.length) continue;
+      const targets: RawTarget[] = [];
       for (const file of files) {
         if (!file || file === path) continue;
         if (item.local === '*' && path.endsWith('.rs')) everything.push(file);
         const target = { file, name: module || item.imported === '*' ? '' : item.imported };
-        addImport(item.local || this.packageName(item, file), target);
+        targets.push(target);
+        imports.set(item.local || this.packageName(item, file), targets);
         entry.fileOut.push(target);
         if (!path.endsWith('.rs') || !info.reexports.some((re) => re.from === item.from && re.imported === item.imported && re.exported === item.local)) fileUses.push(target);
       }
