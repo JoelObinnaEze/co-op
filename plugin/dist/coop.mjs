@@ -202,12 +202,12 @@ import { join as join3 } from "node:path";
 // packages/daemon/src/git.ts
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync as existsSync2, lstatSync, readFileSync as readFileSync2, renameSync, rmSync, statSync as statSync2, statfsSync, utimesSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync2, lstatSync as lstatSync2, readFileSync as readFileSync2, renameSync, rmSync, statSync as statSync2, statfsSync, utimesSync } from "node:fs";
 import { isIP } from "node:net";
 import { delimiter, join as join2 } from "node:path";
 
 // packages/daemon/src/repo.ts
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 function realPath(path, real = realpathSync) {
   const absolute = resolve(path);
@@ -230,7 +230,10 @@ function findRepo(start) {
     const dotGit = join(dir, ".git");
     try {
       const stat = statSync(dotGit);
-      if (stat.isDirectory()) return { root: dir, gitDir: dotGit };
+      if (stat.isDirectory()) {
+        lstatSync(join(dotGit, "HEAD"));
+        return { root: dir, gitDir: dotGit };
+      }
       if (stat.isFile()) {
         const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, "utf8"));
         if (match?.[1]) {
@@ -1035,7 +1038,7 @@ function attributesOf(root, paths) {
   const folders2 = new Set(paths.flatMap((path) => path.split("/").map((_, i, parts) => parts.slice(0, i).join("/"))));
   return [...folders2].map((folder) => {
     try {
-      const stat = lstatSync(join2(root, folder, ".gitattributes"), { throwIfNoEntry: false });
+      const stat = lstatSync2(join2(root, folder, ".gitattributes"), { throwIfNoEntry: false });
       return stat ? `${stat.ino}:${stat.ctimeMs}:${stat.size}` : "";
     } catch {
       return "";
@@ -1447,7 +1450,7 @@ function tlsProblem(url, timeoutMs = 5e3) {
     };
     const timer = setTimeout(() => done(null), timeoutMs);
     socket.once("secureConnect", () => done(secure ? null : SPEAKS_TLS));
-    socket.once("error", (error) => done(error.code === "ENOTFOUND" ? NO_SUCH_HOST : secure ? TLS_PROBLEMS[error.code ?? ""] ?? null : null));
+    socket.once("error", (error) => done(error.code === "ENOTFOUND" || error.code === "EAI_AGAIN" ? NO_SUCH_HOST : secure ? TLS_PROBLEMS[error.code ?? ""] ?? null : null));
   });
 }
 var Relay = class {
@@ -1650,7 +1653,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.0.9+e80c237d1c" : "dev";
+var BUILD = true ? "2.0.9+2fa36ae0b9" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -1991,7 +1994,7 @@ function betweenDeclarations(info, before, after) {
 // packages/daemon/src/daemon.ts
 import { isUtf8 } from "node:buffer";
 import { createHash as createHash6, randomBytes } from "node:crypto";
-import { accessSync as accessSync2, appendFileSync, constants as constants2, existsSync as existsSync6, lstatSync as lstatSync3, mkdirSync as mkdirSync5, readdirSync as readdirSync3, readFileSync as readFileSync8, rmSync as rmSync5, statSync as statSync5, unlinkSync as unlinkSync3, writeFileSync as writeFileSync5 } from "node:fs";
+import { accessSync as accessSync2, appendFileSync, constants as constants2, existsSync as existsSync6, lstatSync as lstatSync4, mkdirSync as mkdirSync5, readdirSync as readdirSync3, readFileSync as readFileSync8, rmSync as rmSync5, statSync as statSync5, unlinkSync as unlinkSync3, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { basename as basename3, dirname as dirname4, extname, join as join10 } from "node:path";
 
@@ -4186,7 +4189,7 @@ import { mkdirSync as mkdirSync4, readFileSync as readFileSync7, readdirSync as 
 import { join as join8, posix as posix3 } from "node:path";
 
 // packages/daemon/src/file-batch.ts
-import { accessSync, chmodSync as chmodSync2, constants, copyFileSync as copyFileSync2, linkSync, lstatSync as lstatSync2, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, renameSync as renameSync2, rmdirSync, rmSync as rmSync4, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { accessSync, chmodSync as chmodSync2, constants, copyFileSync as copyFileSync2, linkSync, lstatSync as lstatSync3, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, renameSync as renameSync2, rmdirSync, rmSync as rmSync4, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname3, join as join7, relative as relative2 } from "node:path";
 function linked(from, to) {
   try {
@@ -4200,7 +4203,7 @@ function linked(from, to) {
 function writeBatch(root, files, log) {
   const cleanup = [];
   const ensureDirectory = (dir, mode) => {
-    if (lstatSync2(dir, { throwIfNoEntry: false })) return;
+    if (lstatSync3(dir, { throwIfNoEntry: false })) return;
     ensureDirectory(dirname3(dir), mode);
     mkdirSync3(dir, { mode });
     cleanup.push((rollback) => {
@@ -4209,9 +4212,9 @@ function writeBatch(root, files, log) {
   };
   const write = ({ file, text: text2, mode }) => {
     const parent = dirname3(file);
-    if (text2 === null && !lstatSync2(parent, { throwIfNoEntry: false })) return;
+    if (text2 === null && !lstatSync3(parent, { throwIfNoEntry: false })) return;
     ensureDirectory(parent, mode === void 0 ? 511 : 448);
-    const original = lstatSync2(file, { throwIfNoEntry: false });
+    const original = lstatSync3(file, { throwIfNoEntry: false });
     if (text2 === null && !original) return;
     if (original) {
       if (!original.isFile()) throw new Error("not a regular file");
@@ -4241,7 +4244,7 @@ function writeBatch(root, files, log) {
       renameSync2(next, file);
     } else {
       if (!linked(next, file)) {
-        if (lstatSync2(file, { throwIfNoEntry: false })) throw new Error("a file has just appeared there");
+        if (lstatSync3(file, { throwIfNoEntry: false })) throw new Error("a file has just appeared there");
         renameSync2(next, file);
       }
     }
@@ -8384,7 +8387,7 @@ If it changes what you are about to hand over, deal with it now or say so in you
   const readOwn = (path) => {
     const full = join10(repo.root, path);
     try {
-      const stat = lstatSync3(full);
+      const stat = lstatSync4(full);
       if (!stat.isFile()) return { error: "not a regular file" };
       if (!isInside(path)) return { error: "behind a linked folder" };
       if (isRecased(path)) return { text: null };
@@ -9770,7 +9773,7 @@ ${toLf(theirs.text)}
     if (secretFile(path)) return "looks like it holds secrets: coop never writes it";
     if (!isInside(path)) return "leads out of this repository through a link";
     try {
-      if (!lstatSync3(join10(repo.root, path)).isFile()) return "is not a regular file here";
+      if (!lstatSync4(join10(repo.root, path)).isFile()) return "is not a regular file here";
     } catch {
     }
     return null;
