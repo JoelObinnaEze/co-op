@@ -1943,7 +1943,12 @@ test('Rust: what a file uses, and what it gives; silent where the text does not 
   assert.deepEqual([...api.namedExports.keys()], ['Y', 'A', 'A.a', 'B', 'B.C', 'B.f', 'h', 'i'], 'not what a trait gives');
   assert.deepEqual([...api.signatures].map(([name, { params }]) => [name, params.join()]), [['B.f', 'self,a'], ['h', 'a,_']]);
   assert.deepEqual(api.open, ['A'], 'a derive that may add to it');
-  for (const text of ['cfg_rt! { fn a() {} }', 'pub use x::*;']) assert(extract('a.rs', text, 'exports').namedExports.has('*'), text);
+  assert(extract('a.rs', 'cfg_rt! { fn a() {} }', 'exports').namedExports.has('*'));
+  for (const [prefix, visible] of [['', false], ['pub ', true]]) {
+    const glob = extract('a.rs', `${prefix}use x::*;`, 'exports');
+    assert(!glob.namedExports.has('*'));
+    assert.deepEqual(glob.rustGlobs, [{ from: 'x', public: visible }]);
+  }
 });
 
 test('Rust: members of values bound by Some and Ok patterns (#924)', async (t) => {
@@ -4189,6 +4194,39 @@ test('Python: an absolute import leads to another project of the repository that
   assert.equal(resolve(cart, 'acme/core/price', [...files, 'packages/api/src/acme/__init__.py']), null);
   const twice = [...files, 'packages/old/pyproject.toml', 'packages/old/src/acme/core/price.py'];
   assert.equal(resolve(cart, 'acme/core/price', twice), null, 'two projects have it');
+});
+
+test('Rust: a file with a `use other::*` is told for what it declares itself', async (t) => {
+  const stock = (glob, open, free) => `${glob}\npub mod inner;\npub struct Level;\nimpl Level { pub fn ${free}(&self) {} }\npub fn ${open}(id: u32) -> Level { todo!() }\n`;
+  const files = { 'Cargo.toml': '[package]\nname = "shop"\n', 'src/lib.rs': 'pub mod base;\npub mod desk;\npub mod stock;\n', 'src/base.rs': 'pub struct Shelf;\npub enum Kind { In }\n', 'src/desk.rs': '', 'src/stock/inner.rs': '' };
+  const use = (glob, his = {}, path = 'src/desk.rs', from = 'crate::stock') =>
+    told(t, { ...files, 'src/stock.rs': stock(glob, 'open', 'free') }, { 'src/stock.rs': stock(glob, 'load', 'left'), ...his }, path, `use ${from}::{open, Level};\nfn show(level: &Level) { open(1); level.free(); }\n`);
+  const all = ['open', 'Level.free'];
+  // As today.
+  assert.deepEqual(await use(''), all);
+
+  for (const glob of ['use crate::base::*;', 'use bevy::prelude::*;', '#[cfg(test)]\nmod tests { use super::*; }', '#[cfg(test)]\nmod tests { use crate::base::*; }', 'pub use crate::base::*;']) assert.deepEqual(await use(glob), all, glob);
+  assert.deepEqual(await use('use crate::base::*;', {}, 'src/stock/inner.rs', 'super'), all, 'inside, and the other file has no such name');
+  // The name may still be there.
+  const moved = { 'src/base.rs': 'pub fn open(id: u32) {}\n' };
+  const without = (names) => names.filter((name) => name !== 'Level.free');
+  assert.deepEqual(without(await use('pub use crate::base::*;', moved)), [], 'moved, and passed on');
+  assert.deepEqual(without(await use('use crate::base::*;', moved)), ['open'], 'moved, and not passed on');
+  assert.deepEqual(without(await use('use crate::base::*;', moved, 'src/stock/inner.rs', 'super')), [], 'moved, and seen from inside');
+  for (const glob of ['pub use bevy::prelude::*;', 'pub use crate::base::Kind::*;', 'declare! { open }']) assert.deepEqual(without(await use(glob)), [], glob);
+  assert.deepEqual(without(await use('use bevy::prelude::*;', {}, 'src/stock/inner.rs', 'super')), [], 'another crate, seen from inside');
+  assert.deepEqual(without(await use('pub use crate::base::*;', { 'src/base.rs': 'pub use crate::stock::*;\n' })), [], 'each passes on the other');
+});
+
+
+test('Rust: a private wildcard sees children of a crate with a custom library path (#1007)', async (t) => {
+  const stock = (name, glob = '') => `${glob}\npub mod inner;\npub struct ${name};\n`;
+  const files = { 'stock/Cargo.toml': '[package]\nname = "stock"\n[lib]\npath = "src/stock.rs"\n', 'stock/src/inner.rs': '', 'desk/Cargo.toml': '[package]\nname = "desk"\n', 'desk/src/main.rs': '' };
+  const source = 'stock/src/stock.rs';
+  const use = (glob, path, from) => told(t, { ...files, [source]: stock('File', glob) }, { [source]: stock('Node', glob) }, path, `use ${from}::File;\nfn show(_: &File) {}\n`);
+  assert.deepEqual(await use('use std::fs::*;', 'stock/src/inner.rs', 'super'), []);
+  assert.deepEqual(await use('', 'stock/src/inner.rs', 'super'), ['File']);
+  assert.deepEqual(await use('use std::fs::*;', 'desk/src/main.rs', 'stock'), ['File']);
 });
 
 test('C#: a union is a type, with what is written in it', async (t) => {

@@ -1422,7 +1422,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.0.9+869d49ee08" : "dev";
+var BUILD = true ? "2.0.9+7022909bdb" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -2696,6 +2696,20 @@ var LocalGraph = class _LocalGraph {
     this.checked.set(key2, info);
     return info;
   }
+  /** A crate can start from a file of its own name, with children beside it instead of under its stem. */
+  rustHoldsModule(module, path, among) {
+    if (holdsModule(module, path)) return true;
+    const seen = /* @__PURE__ */ new Set();
+    for (let at = path; at && !seen.has(at); at = this.graph.resolve(at, "super", among)) {
+      if (at === module) return true;
+      seen.add(at);
+    }
+    return false;
+  }
+  /** A missing name may be passed on by a wildcard whose target a peer changes at the top level. */
+  rustWildcard(path, source, text2) {
+    return source.endsWith(".rs") && (this.inspect(source, text2, "exports")?.rustGlobs ?? []).some((glob) => !glob.uncertain && (glob.public || this.rustHoldsModule(source, path)));
+  }
   /**
    * Resolve named imports in a proposed file without putting it in the checkout's graph.
    * In Go a use names a package: it is asked of the file that declares it here, and of all of `also`, which may have declared it before.
@@ -3023,13 +3037,52 @@ var LocalGraph = class _LocalGraph {
         const isHere = (file) => theirs.get(file) != null || (!theirs.has(file) || changed.has(file)) && existsSync4(join5(this.repo.root, file));
         const now = new Set(before);
         for (const file of [source, ...changed, ...theirs.keys()]) isHere(file) ? now.add(file) : now.delete(file);
+        const checked = /* @__PURE__ */ new Map();
+        const exportsAt = (file) => {
+          const known = checked.get(file);
+          if (known) return known;
+          const other = theirs.get(file);
+          const texts = typeof other === "string" ? [other] : [];
+          if ((other === void 0 || changed.has(file)) && existsSync4(join5(this.repo.root, file))) texts.push(readFileSync6(join5(this.repo.root, file), "utf8"));
+          const found = texts.map((text3) => this.inspect(file, text3, "exports"));
+          checked.set(file, found);
+          return found;
+        };
+        const inFile = (file, name) => {
+          const versions2 = exportsAt(file);
+          return versions2.length > 0 && versions2.every((one) => one && !one.broken && !one.rustAlternates?.includes(name) && one.imports.some((item) => item.local === name && item.imported === "*" && item.from === `self::${name}`));
+        };
+        const globFile = (at, from) => {
+          const parts = from.split("::");
+          const first = parts[0];
+          const found = this.graph.resolve(at, from, now);
+          if (!found || !now.has(found)) return null;
+          if (!/^(crate|self|super)$/.test(first) && this.graph.resolve(at, `self::${first}`, now) && !inFile(at, first)) return null;
+          for (let i = 1; i < parts.length; i++) {
+            const name = parts[i];
+            if (name === "super") continue;
+            const parent = this.graph.resolve(at, parts.slice(0, i).join("::"), now);
+            if (!parent || !now.has(parent) || !inFile(parent, name)) return null;
+          }
+          return found;
+        };
+        const gives = (one, found, at, name, depth) => {
+          if (!one || one.broken || one.namedExports?.has("*") || one.symbols.some((symbol) => symbol.name === name)) return true;
+          if (one.imports.some((item) => item.local === name && (item.imported === "*" || depth > 5 || stands(found, item.from, item.imported, depth + 1)))) return true;
+          return (one.rustGlobs ?? []).some((glob) => {
+            if (!glob.public && !this.rustHoldsModule(found, at, now)) return false;
+            if (glob.uncertain || depth > 5) return true;
+            const target = globFile(found, glob.from);
+            if (!target) return true;
+            const versions2 = exportsAt(target);
+            return !versions2.length || versions2.some((each) => gives(each, target, found, name, depth + 1));
+          });
+        };
         const stands = (at, from, name, depth = 0) => {
           const found = this.graph.resolve(at, from, now);
           if (found && now.has(found)) {
             const text3 = theirs.get(found) ?? readFileSync6(join5(this.repo.root, found), "utf8");
-            const one = this.inspect(found, text3, "exports");
-            if (!one || one.broken || one.namedExports?.has("*") || one.symbols.some((symbol) => symbol.name === name)) return true;
-            return one.imports.some((item) => item.local === name && (item.imported === "*" || depth > 5 || stands(found, item.from, item.imported, depth + 1)));
+            return gives(this.inspect(found, text3, "exports"), found, at, name, depth);
           }
           if (found) return true;
           if (!this.graph.resolve(at, from, before)) return true;
@@ -8489,9 +8542,11 @@ If it changes what you are about to hand over, deal with it now or say so in you
     const lasts = /* @__PURE__ */ new Set([...hit.map((item) => lastOf(item.imported)), ...[...gained.values()].flat().map((part) => part.replace(/\(.*/s, ""))]);
     const folders = new Set([source, ...hit.flatMap((item) => (item.via ?? []).map((at) => at.path))].map(packageFolder));
     const anywhere = !source.endsWith(".go");
+    const wildcard = missing.some((name) => !name.includes(".") && !name.endsWith(")")) && graph2.rustWildcard(file.path, source, now);
     const asked2 = (peer?.lights ?? []).filter((light) => {
       if (light.kind !== "edit" || extname(light.path) !== extname(source) && !rewrites(light.path, source) || light.path === file.path || !(anywhere || folders.has(packageFolder(light.path)))) return false;
       if (source.endsWith(".rs") && (holdsModule(light.path, source) || hit.some((item) => graph2.code.resolve(file.path, item.from) === light.path))) return true;
+      if (wildcard && light.symbols?.includes(TOP_LEVEL)) return true;
       return light.path === source || !light.symbols || light.symbols.length >= LIMITS.maxSymbols || light.symbols.some((name) => roots.has(rootSymbol(name)) || anywhere && lasts.has(lastOf(name)) || hidden2 && !name.includes(".") && !graph2.code.has(light.path));
     });
     const unknown = { missing: [], gained: /* @__PURE__ */ new Map() };
