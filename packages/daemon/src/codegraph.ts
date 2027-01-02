@@ -629,14 +629,18 @@ export class LocalGraph {
         if (!source || source === path || objects.has(item.from)) continue;
         add(source, item);
         // `from models import Loan`, where models/__init__.py has it from models/loan.py: its fields are declared there.
-        const origin = this.graph.origin(source, item.imported);
+        const origins = this.graph.origins(source, item.imported);
+        const origin = origins[0] ?? { path: source, symbol: '' };
         const passes = item.indirect && !item.index ? [] : (this.graph.file(source)?.reexports ?? []);
         // `ui.Button`, where the index has `export * as ui from './ui'`.
         const isSpace = origin.path !== source && passes.some((one) => one.imported === '*' && one.exported === item.imported);
         for (const name of isSpace ? new Set(item.members) : []) if (!item.spared?.includes(name)) items.push({ local: item.local, imported: name, from: item.from, indirect: true, index: { path: source, name: `${item.imported}.${name}` } });
         const stars = passes.some((one) => one.exported === item.imported) ? [] : passes.filter((one) => one.exported === '*');
         // One that is gone here already: any of `also` that the index leads to may have had it.
-        const behind = origin.symbol ? [origin] : stars.map((one) => ({ path: this.graph.resolve(source, one.from, others) ?? source, symbol: item.imported }));
+        const behind = origins.some((o) => o.symbol) ? origins.filter((o) => o.symbol) : stars.flatMap((one) => {
+          const targets = this.graph.resolveAll(source, one.from, others);
+          return (targets.length ? targets : [source]).map((target) => ({ path: target, symbol: item.imported }));
+        });
         for (const { path: at, symbol } of behind) {
           if (at !== source && at !== path) add(at, { ...item, imported: symbol, indirect: true, ...(stars[0] && { index: item.index ?? { path: source, name: item.imported } }) });
         }
@@ -653,9 +657,11 @@ export class LocalGraph {
   uses(path: string, text: string, also: Iterable<string> = []): Map<string, string[]> {
     const result = new Map([...this.imports(path, text, also)].map(([source, items]): [string, string[]] => [source, items.map((item) => item.imported)]));
     for (const item of this.inspect(path, text, 'imports')?.imports ?? []) {
-      const source = item.imported === 'default' ? this.graph.resolveImport(path, item) : null;
-      const origin = source ? this.graph.origin(source, 'default') : null;
-      if (origin?.symbol) result.set(origin.path, [...(result.get(origin.path) ?? []), origin.symbol]);
+      const sources = item.imported === 'default' ? this.graph.resolveImports(path, item) : [];
+      for (const source of sources) {
+        const origin = this.graph.origin(source, 'default');
+        if (origin.symbol) result.set(origin.path, [...(result.get(origin.path) ?? []), origin.symbol]);
+      }
     }
     return result;
   }
@@ -1315,13 +1321,15 @@ export class LocalGraph {
       const [space, member] = name.split('.');
       if (member) {
         const from = info.reexports.find((one) => one.imported === '*' && one.exported === space)?.from;
-        const next = from ? await this.leadsTo(path, from, versions, among) : null;
-        if (!next || (await this.gives({ path: next, name: member }, versions, also, among))) return true;
+        const nexts = from ? await this.leadsTo(path, from, versions, among) : null;
+        if (nexts === null) return true;
+        for (const next of nexts) if (await this.gives({ path: next, name: member }, versions, also, among)) return true;
         continue;
       }
       for (const { exported, from } of info.reexports) {
-        const next = exported === '*' ? await this.leadsTo(path, from, versions, among) : undefined;
-        if (next === null || (next && (await this.gives({ path: next, name }, versions, also, among, seen)))) return true;
+        const nexts = exported === '*' ? await this.leadsTo(path, from, versions, among) : [];
+        if (nexts === null) return true;
+        for (const next of nexts) if (await this.gives({ path: next, name }, versions, also, among, seen)) return true;
       }
     }
     return false;
@@ -1332,11 +1340,17 @@ export class LocalGraph {
     return this.inspect(path, text, 'exports')?.namedExports?.has('*') === true;
   }
 
-  /** The file that an index has names `from` in the merge: of one that is gone another may have the place (`ui.ts`, now `ui/index.ts`). */
-  private async leadsTo(path: string, from: string, versions: (path: string) => Promise<string[] | null>, among: Set<string>): Promise<string | null> {
-    const next = this.graph.resolve(path, from, among, true);
-    if (!next || (await versions(next))?.join('') !== '') return next;
-    return this.graph.resolve(path, from, new Set([...among].filter((file) => file !== next)), true) ?? next;
+  /** The files that an index has names `from` in the merge: of one that is gone another may have the place (`ui.ts`, now `ui/index.ts`). */
+  private async leadsTo(path: string, from: string, versions: (path: string) => Promise<string[] | null>, among: Set<string>): Promise<string[] | null> {
+    const nexts = this.graph.resolveAll(path, from, among, true);
+    if (!nexts.length) return null;
+    const kept: string[] = [];
+    for (const next of nexts) {
+      if ((await versions(next))?.join('') !== '') kept.push(next);
+    }
+    if (kept.length) return kept;
+    const fallback = this.graph.resolveAll(path, from, new Set([...among].filter((file) => !nexts.includes(file))), true);
+    return fallback.length ? fallback : nexts;
   }
 
   /** Only report names present here and absent there, `open(id)` when `open` is there and takes no such call any more, and in Python `open(id=)` when it has no such parameter and `open(id)` when it takes fewer by position. A star re-export could still supply a name, but not what is in a type that both versions write themselves. */

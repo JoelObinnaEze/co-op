@@ -45,7 +45,7 @@ interface Entry {
   /** every import of the file, whoever uses it */
   fileOut: RawTarget[];
   /** resolved source file of each re-export, parallel to `info.reexports` */
-  reexportFrom: (string | null)[];
+  reexportFrom: string[][];
 }
 
 export class CodeGraph {
@@ -266,7 +266,12 @@ export class CodeGraph {
     const { info } = entry;
     const folder = info.package ? packageFolder(path) : null;
 
-    const imports = new Map<string, RawTarget>();
+    const imports = new Map<string, RawTarget[]>();
+    const addImport = (key: string, target: RawTarget) => {
+      let list = imports.get(key);
+      if (!list) imports.set(key, (list = []));
+      if (!list.some((t) => t.file === target.file && t.name === target.name)) list.push(target);
+    };
     entry.fileOut = [];
     /** What the file uses as a whole: its imports, but the names it only passes on (Rust `pub use`). */
     const fileUses: RawTarget[] = [];
@@ -279,7 +284,7 @@ export class CodeGraph {
     for (const item of info.imports) {
       if (info.sees) {
         const target = { file: language, name: rootSymbol(item.imported) };
-        imports.set(item.local, target);
+        addImport(item.local, target);
         entry.fileOut.push(target);
         fileUses.push(target);
         continue;
@@ -292,7 +297,7 @@ export class CodeGraph {
         if (!file || file === path) continue;
         if (item.local === '*' && path.endsWith('.rs')) everything.push(file);
         const target = { file, name: module || item.imported === '*' ? '' : item.imported };
-        if (!imports.has(item.local || this.packageName(item, file))) imports.set(item.local || this.packageName(item, file), target);
+        addImport(item.local || this.packageName(item, file), target);
         entry.fileOut.push(target);
         if (!path.endsWith('.rs') || !info.reexports.some((re) => re.from === item.from && re.imported === item.imported && re.exported === item.local)) fileUses.push(target);
       }
@@ -319,28 +324,32 @@ export class CodeGraph {
         // A declaration of this file wins over an import of the same name.
         if (entry.top.has(ref)) add(path, ref);
         else {
-          const imported = imports.get(ref);
-          // A namespace import counts as a use of the file only when no member of it can be named.
-          if (imported && (imported.name !== '' || !symbol.memberRefs.some((member) => member.startsWith(`${ref}.`)))) add(imported.file, imported.name);
-          else if (folder && !imported) add(folder, ref);
-          else if (info.sees && !imported) inner.has(ref) ? add(path, inner.get(ref) as string) : add(language, ref);
-          else if (!imported) for (const file of everything) add(file, ref, true);
+          const importedList = imports.get(ref);
+          if (importedList?.length) {
+            for (const imported of importedList) {
+              // A namespace import counts as a use of the file only when no member of it can be named.
+              if (imported.name !== '' || !symbol.memberRefs.some((member) => member.startsWith(`${ref}.`))) add(imported.file, imported.name);
+            }
+          } else if (folder) add(folder, ref);
+          else if (info.sees) inner.has(ref) ? add(path, inner.get(ref) as string) : add(language, ref);
+          else for (const file of everything) add(file, ref, true);
         }
       }
       for (const member of symbol.memberRefs) {
         const dot = member.indexOf('.');
-        const namespace = imports.get(member.slice(0, dot));
-        if (namespace && namespace.name === '') add(namespace.file, member.slice(dot + 1));
+        const namespaces = imports.get(member.slice(0, dot));
+        for (const namespace of namespaces ?? []) if (namespace.name === '') add(namespace.file, member.slice(dot + 1));
       }
       entry.out.set(symbol.name, targets);
     }
 
-    entry.reexportFrom = info.reexports.flatMap((item) => this.resolveImports(path, item));
-    for (const file of entry.reexportFrom) {
-      if (!file) continue;
-      let set = this.reexporters.get(file);
-      if (!set) this.reexporters.set(file, (set = new Set()));
-      set.add(path);
+    entry.reexportFrom = info.reexports.map((item) => this.resolveImports(path, item));
+    for (const files of entry.reexportFrom) {
+      for (const file of files) {
+        let set = this.reexporters.get(file);
+        if (!set) this.reexporters.set(file, (set = new Set()));
+        set.add(path);
+      }
     }
   }
 
@@ -352,7 +361,7 @@ export class CodeGraph {
       for (const target of targets) this.incoming.get(target.file)?.get(target.name)?.delete(user);
     }
     for (const target of entry.fileOut) this.incoming.get(target.file)?.get(target.name)?.delete(path);
-    for (const file of entry.reexportFrom) if (file) this.reexporters.get(file)?.delete(path);
+    for (const files of entry.reexportFrom) for (const file of files) this.reexporters.get(file)?.delete(path);
   }
 
   // ---- names to nodes ------------------------------------------------------------------------
@@ -450,7 +459,7 @@ export class CodeGraph {
       // One that is gone, or cannot be read, may have been in any.
       return [...sources].some((source) => languageOf(source) === languageOf(path) && (this.file(source)?.symbols.some((symbol) => spaces.has(symbol.namespace ?? '')) ?? true));
     }
-    const targets = new Set([...info.imports, ...info.reexports].map((item) => this.resolveImport(path, item)));
+    const targets = new Set([...info.imports, ...info.reexports].flatMap((item) => this.resolveImports(path, item)));
     if (info.package) targets.add(packageFolder(path));
     return [...sources].some((source) => targets.has(source) || (source.endsWith('.go') && targets.has(packageFolder(source))));
   }
@@ -461,32 +470,54 @@ export class CodeGraph {
     return splitNodeId(this.canonical(file, name, 0));
   }
 
+  /** Every file where `name`, imported from `file`, is declared (multiple for React Native platform re-exports). */
+  origins(file: string, name: string): { path: string; symbol: string }[] {
+    this.refresh();
+    const out = this.canonicalAll(file, name, 0).map(splitNodeId);
+    const seen = new Set<string>();
+    return out.filter((item) => {
+      const key = `${item.path}\0${item.symbol}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
   /** The node that `name`, as exported by `file`, really is: follows default exports, aliases and re-exports. */
   private canonical(file: string, name: string, depth: number): string {
+    return this.canonicalAll(file, name, depth)[0] ?? file;
+  }
+
+  private canonicalAll(file: string, name: string, depth: number): string[] {
     const entry = this.entries.get(file);
     if (name && file.endsWith('/')) {
       const files = [...(this.folders.get(file)?.files ?? [])].filter((path) => this.entries.get(path)?.top.has(name)).sort();
       const found = files.find((path) => !path.endsWith('_test.go')) ?? files[0];
-      return found ? nodeId(found, name) : file;
+      return found ? [nodeId(found, name)] : [file];
     }
-    if (!name || !entry || depth > MAX_REEXPORT_DEPTH) return file;
+    if (!name || !entry || depth > MAX_REEXPORT_DEPTH) return [file];
     const { info } = entry;
-    if (name === 'default' && info.defaultExport && entry.top.has(info.defaultExport)) return nodeId(file, info.defaultExport);
-    if (name !== 'default' && entry.top.has(name)) return nodeId(file, name);
+    if (name === 'default' && info.defaultExport && entry.top.has(info.defaultExport)) return [nodeId(file, info.defaultExport)];
+    if (name !== 'default' && entry.top.has(name)) return [nodeId(file, name)];
     const alias = info.exportAliases[name];
-    if (alias && entry.top.has(alias)) return nodeId(file, alias);
+    if (alias && entry.top.has(alias)) return [nodeId(file, alias)];
     for (const [index, item] of info.reexports.entries()) {
-      const source = entry.reexportFrom[index];
-      if (!source || item.exported !== name) continue;
-      return item.imported === '*' ? source : this.canonical(source, item.imported, depth + 1);
+      const sources = entry.reexportFrom[index] ?? [];
+      if (!sources.length || item.exported !== name) continue;
+      if (item.imported === '*') return sources;
+      return sources.flatMap((source) => this.canonicalAll(source, item.imported, depth + 1));
     }
+    const found: string[] = [];
     for (const [index, item] of info.reexports.entries()) {
-      const source = entry.reexportFrom[index];
-      if (!source || item.exported !== '*' || name === 'default') continue;
-      const resolved = this.canonical(source, name, depth + 1);
-      if (splitNodeId(resolved).symbol) return resolved;
+      const sources = entry.reexportFrom[index] ?? [];
+      if (!sources.length || item.exported !== '*' || name === 'default') continue;
+      for (const source of sources) {
+        for (const resolved of this.canonicalAll(source, name, depth + 1)) {
+          if (splitNodeId(resolved).symbol) found.push(resolved);
+        }
+      }
     }
-    return file;
+    return found.length ? found : [file];
   }
 
   /** Every `(file, name)` an importer can write to reach this symbol: itself, its aliases, and re-exports of it. */
@@ -510,7 +541,7 @@ export class CodeGraph {
           const via = this.entries.get(barrel);
           if (!via) continue;
           for (const [index, item] of via.info.reexports.entries()) {
-            if (via.reexportFrom[index] !== file) continue;
+            if (!via.reexportFrom[index]?.includes(file)) continue;
             if (item.exported === '*' && name !== 'default') next.push([barrel, name]);
             else if (item.imported === name) next.push([barrel, item.exported]);
           }

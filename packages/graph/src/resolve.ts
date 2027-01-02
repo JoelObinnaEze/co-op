@@ -189,11 +189,15 @@ export function resolveAllAmong(from: string, specifier: string, candidates: Rea
     // A relative import of the directory itself cannot name a file beside it.
     if (EXTENSIONS.includes(posix.extname(from)) && /\/$|(?:^|\/)\.\.?$/.test(specifier)) {
       if (base === '..' || base.startsWith('../')) return [];
-      for (const extension of EXTENSIONS) {
-        const index = posix.join(base, `index${extension}`);
-        if (candidates.has(index)) return [index];
+      const found: string[] = [];
+      const add = (file: string | undefined) => {
+        if (file && !found.includes(file)) found.push(file);
+      };
+      add(EXTENSIONS.map((ext) => posix.join(base, `index${ext}`)).find((file) => candidates.has(file)));
+      for (const platform of PLATFORMS) {
+        add(EXTENSIONS.map((ext) => posix.join(base, `index${platform}${ext}`)).find((file) => candidates.has(file)));
       }
-      return [];
+      return found;
     }
     bases.push(base);
   } else if (python) {
@@ -255,13 +259,14 @@ export function resolveAllAmong(from: string, specifier: string, candidates: Rea
     const add = (file: string | undefined) => {
       if (file && !found.includes(file)) found.push(file);
     };
+    const extension = posix.extname(clean);
+    const compiledFrom = COMPILED_FROM[extension] ?? [];
     if (candidates.has(clean)) add(clean);
     else {
       const direct = EXTENSIONS.map((ext) => clean + ext).find((file) => candidates.has(file));
       if (direct) add(direct);
       else {
-        const extension = posix.extname(clean);
-        const compiled = (COMPILED_FROM[extension] ?? []).map((source) => clean.slice(0, -extension.length) + source).find((file) => candidates.has(file));
+        const compiled = compiledFrom.map((source) => clean.slice(0, -extension.length) + source).find((file) => candidates.has(file));
         add(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
       }
     }
@@ -271,6 +276,13 @@ export function resolveAllAmong(from: string, specifier: string, candidates: Rea
           EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file))
           ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file)),
         );
+      }
+    } else if (compiledFrom.length) {
+      const stem = clean.slice(0, -extension.length);
+      if (!PLATFORMS.some((p) => stem.endsWith(p))) {
+        for (const platform of PLATFORMS) {
+          add(compiledFrom.map((source) => stem + platform + source).find((file) => candidates.has(file)));
+        }
       }
     }
     if (found.length) return found;
