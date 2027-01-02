@@ -105,7 +105,7 @@ import {
   type FileHunks,
 } from './git.ts';
 import { pack, unpack } from './delta.ts';
-import { byTurns, collision, inMerge, lineEnds, mergeBranches, mergeFile, trialMerge, type Together, type Trial, type TrialConflict } from './merge.ts';
+import { byTurns, collision, dropLeftFolders, inMerge, lineEnds, mergeBranches, mergeFile, trialMerge, type Together, type Trial, type TrialConflict } from './merge.ts';
 import { GONE, GONE_HASH, LANDED, Stack, type Adopted, type Served, alsoOwn, asFile, carries, goNeeds, importSpecifiers, holds, landedShare, landedScore, landedWhole, isUndone, onNewerMain, movedAway, ownLost, rustNeeds, siblingsOf, snapshotHash, textHash, tookOut, typeNeeds } from './stack.ts';
 import { applyTaskCall, createdTaskId, isPlanFile, mentionedFiles, planTitle, tasksFromTodos, withoutSecret } from './plan.ts';
 import {
@@ -756,6 +756,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
   if (!acquireLock(repo)) return;
   // Left by a git that was killed: only this daemon writes these, and with a lock beside them never again.
   for (const name of ['base.index', 'restack.index', 'scan.index.new']) rmSync(join(stateDir(repo), `${name}.lock`), { force: true });
+  void dropLeftFolders();
 
   const log = (line: string) => {
     try {
@@ -948,7 +949,8 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
         shared: 2,
         plan: ownPlan && sharePlan ? { ...ownPlan, symbols: [...ownPlan.symbols], begun: [...ownPlan.begun] } : null,
         tasks: sharePlan ? [...lists].slice(-50).map(([id, tasks]) => [id, [...tasks]]) : [],
-        sessions: [...sessions].filter(([, s]) => s.prompt && sharePrompt).map(([id, s]) => ({ id, prompt: s.prompt, promptAt: s.promptAt, lastSeen: s.lastSeen })),
+        // Of one that was killed, no end is ever heard.
+        sessions: [...sessions].filter(([, s]) => s.prompt && sharePrompt && Date.now() - s.lastSeen < REMEMBER_MS).map(([id, s]) => ({ id, prompt: s.prompt, promptAt: s.promptAt, lastSeen: s.lastSeen })),
         conflicts: [...toldTrial].filter(([, told]) => told.text).slice(-200),
         // The relay may not know yet that these were read, and would send them again as new.
         notes: [...noteIds].filter((id) => !inbox.some((note) => note.id === id)).slice(-200),
@@ -968,7 +970,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
       if (Date.now() - statSync(memoryPath).mtimeMs > REMEMBER_MS) return;
       // Without the 2, 2.0.2 or earlier wrote it, also from a plan file with a git filter: of the plan only the tasks are told again (#489).
       if (saved.plan && saved.shared !== 2) saved.plan = { tasks: saved.plan.tasks, at: saved.plan.at, sessionId: saved.plan.sessionId };
-      for (const item of Array.isArray(saved.sessions) ? saved.sessions.slice(0, 50) : []) {
+      for (const item of Array.isArray(saved.sessions) ? saved.sessions.slice(-50) : []) {
         if (typeof item.id !== 'string' || typeof item.prompt !== 'string') continue;
         sessions.set(item.id, { ...newSessionState(), id: item.id, prompt: item.prompt.slice(0, LIMITS.maxWhatLength), promptAt: Number(item.promptAt) || 0, lastSeen: Number(item.lastSeen) || 0, holds: 0, began: 0, calledAt: Date.now() });
         // Where 2.0.0 had them.
@@ -1155,17 +1157,24 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
   /**
    * Whether git may be writing the files: those on disk can be of two branches then. Its lock is empty until they are written:
    * one with the index in it is of a commit that waits for its message or its hooks. A git that a hook runs has a lock of its own, `index.lock.lock`.
+   * A switch of branch moves HEAD last, and locks that too.
    * shortcut: an empty lock older than a minute counts as left behind by a git that ended, raise it if a checkout that takes longer is met.
    */
   const gitWrites = (): boolean =>
     readdirSync(repo.gitDir).some((name) => {
-      const lock = /index.*\.lock$/.test(name) && statSync(join(repo.gitDir, name), { throwIfNoEntry: false });
-      return lock && lock.size === 0 && Date.now() - lock.mtimeMs < 60_000;
+      const lock = /index.*\.lock$|^HEAD\.lock$/.test(name) && statSync(join(repo.gitDir, name), { throwIfNoEntry: false });
+      return lock && (lock.size === 0 || name === 'HEAD.lock') && Date.now() - lock.mtimeMs < 60_000;
     });
   /** While this stays, so does what git says of a filter on these files; null while git may be writing them. A sparse checkout can have the rules in the index alone. */
   const rulesOf = (paths: string[]): string | null =>
     gitWrites() ? null : `${attributesOf(repo.root, paths)}|${existsSync(join(repo.gitDir, 'info', 'sparse-checkout')) ? indexStamp(repo.gitDir) : ''}`;
   let lookAgain: NodeJS.Timeout | null = null;
+  const lookSoon = (): void => {
+    lookAgain ??= setTimeout(() => {
+      lookAgain = null;
+      void rescan();
+    }, 1_000);
+  };
   /** Asked at every scan: git's other signs that nothing changed are the same after `git sparse-checkout set`, which writes the index. */
   const findHidden = async (paths: string[]): Promise<void> => {
     const missing = [...new Set(paths)].filter((path) => !existsSync(join(repo.root, path))).sort();
@@ -1272,7 +1281,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
     const key = `pushed|${path}`;
     // One that a teammate is on is told from the board, and so is one that this branch took files of.
     const live = ({ name, tip }: PushedBranch) => taken.some((item) => item.branch === name) || [...peers.values()].some((peer) => peer.branch === name || peer.commits?.some((commit) => tip.startsWith(commit)));
-    // shortcut: of the branches that changed this file only the newest are tried, take turns as `onTurn` does if that is ever too few.
+    // shortcut: of the branches that changed this file only the first are tried, take turns as `onTurn` does if that is ever too few.
     const beside = s.seen.has(key) ? [] : branches.filter((branch) => branch.files.includes(path) && !live(branch)).slice(0, MAX_TRIAL_PEERS);
     const mine = beside.length ? readOwn(path) : { text: null };
     // While that very branch may be coming in, or with a teammate's lines in the file, the conflict is not this side's.
@@ -1300,12 +1309,16 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
     shutdown(true);
   };
 
-  const scanOnce = async (): Promise<void> => {
+  /** `again`: how often more when git writes the files meanwhile. */
+  const scanOnce = async (again = 3): Promise<void> => {
     const started = Date.now();
     try {
       if (!isOurs()) return leave();
       const index = indexStamp(repo.gitDir);
       const look = lookAtHead();
+      // A switch of branch writes the files before it moves HEAD. What is read meanwhile is of two branches, and a teammate would hear that a conflict is gone (#477).
+      const between = (): boolean => gitWrites() || headStamp() !== look.on;
+      const later = (): Promise<void> | void => (again > 0 ? sleep(100).then(() => scanOnce(again - 1)) : lookSoon());
       const asked = treeStatus(repo.root);
       const refs = branchRefs(repo.root);
       const [{ branch, rebasing, head: at, untracked: listed, state }, trunk] = await Promise.all([asked, trunkOf(repo.root, asked.then((status) => status.head), refs)]);
@@ -1320,7 +1333,9 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
       if (fork && !rebasing && !merging(repo.root).length) await settleLanded(branch, fork);
       const recorded = stack.recorded(branch).map((item) => item.path);
       await findHidden([...recorded, ...(diffed?.files ?? [])]);
-      if (fork) stack.setUndone(branch, ...(await undoneFiles(branch, fork, rebasing !== null)));
+      const undone = fork ? await undoneFiles(branch, fork, rebasing !== null) : null;
+      if (between()) return later();
+      if (undone) stack.setUndone(branch, ...undone);
       // What the branch builds on is not this checkout's change: it is measured from there.
       const base = fork ? await stack.effectiveBase(branch, fork) : fork;
       ownBase = base;
@@ -1431,6 +1446,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
         for (let i = 0; i < files.length; i += MAX_GIT_AT_ONCE) await Promise.all(files.slice(i, i + MAX_GIT_AT_ONCE).map(name));
       }
       await reading;
+      if (between()) return later();
       const now = Date.now();
       const lights: Light[] = files.map((path) => {
         // The file's own mtime says when it was last worked on, whoever did it:
@@ -1487,12 +1503,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
       const unsettled = fresh.filter(({ path }) => changing || (!existsSync(join(repo.root, path)) && untracked.includes(path)));
       // Not known either when git failed: asked again at the next look.
       for (const light of filtered ? unsettled : fresh) delete light.symbols;
-      if (unsettled.length) {
-        lookAgain ??= setTimeout(() => {
-          lookAgain = null;
-          void rescan();
-        }, 1_000);
-      }
+      if (unsettled.length) lookSoon();
       const switched = branch !== own.branch;
       own = { branch, rebasing, lights: lights.slice(0, LIMITS.maxLights) };
       asTaken = unchanged;
@@ -1607,8 +1618,11 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
     }
   };
 
-  /** `--from` as it was given: a user name, or `user:branch`. */
-  const whose = (raw: unknown): string => cleanText(raw, LIMITS.maxUserLength + 1 + LIMITS.maxBranchLength);
+  /** `--from` as it was given: a user name, or `user:branch`. `@maya` is maya, unless somebody has the @ in their name. */
+  const whose = (raw: unknown): string => {
+    const name = cleanText(raw, LIMITS.maxUserLength + 1 + LIMITS.maxBranchLength);
+    return name.startsWith('@') && !called(name).length ? name.slice(1) : name;
+  };
   const nobodyCalled = (from: string): string => `nobody called ${from} is on the board (coop who lists who is)`;
 
   /** The checkouts `--from` names: a user's, or with `user:branch` the one on that branch. A user name can hold a colon, a branch cannot. */
@@ -2154,14 +2168,16 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
     if (key === null) return n.at >= Date.now() - NOTICE_TTL_MS;
     const changedIn = (lights: Light[] = []) => lights.some((l) => l.kind === 'edit' && key.endsWith(`|${l.path}`));
     const [told, peer] = [toldTrial.get(key), peers.get(key.slice(0, key.indexOf('|')))];
+    // Kept for when they are back. Asked at every hook, and those of worktrees long gone add up: no file is read for them.
+    if (!peer) return false;
     const on = branchOnDisk(repo.gitDir);
     // Without their version nothing can be tried again, and on another branch nothing was yet (#338): what was found holds for the file as it was then.
-    if (told?.text && (!(peer?.online && peer.code) || told.on !== on)) {
+    if (told?.text && (!(peer.online && peer.code) || told.on !== on)) {
       if (textOf(readOwn(key.slice(key.indexOf('|') + 1))) !== told.text) return false;
       told.on = on;
     }
     // The edit it is about can be newer than the last look at the working tree.
-    return told !== undefined && changedIn(peer?.lights) && (n.at >= scannedAt || changedIn(own.lights));
+    return told !== undefined && changedIn(peer.lights) && (n.at >= scannedAt || changedIn(own.lights));
   };
 
   /** Whether the teammate's branch that took this is still built on it. On another branch now, their board says nothing of that one: then it is. */
@@ -3764,7 +3780,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
   const runTrials = async (path: string, afterOwnEdit: LocalSession | false = false, atOnce = afterOwnEdit !== false): Promise<void> => {
     // Gone since the last look: when it was moved here, only a new one says where to (#627).
     if (!existsSync(join(repo.root, path)) && !ownGone.has(path) && !hidden.has(path)) await rescan();
-    const on = branchOnDisk(repo.gitDir);
+    const [on, index] = [branchOnDisk(repo.gitDir), indexStamp(repo.gitDir)];
     const mine = readOwn(path);
     // One that stays empty is tried a little later, or at once when a hook waits for it: its agent has written it.
     if (!atOnce && justEmptied(path, mine)) return queueTrial(path);
@@ -3795,8 +3811,8 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
       if (shared === null && theirs.status === 'deleted' && toldTrial.get(key)?.text === text) return;
       const trial = await tryMerge(path, mine.text, theirs, peer, start);
       await markTaken(path, peer, trial);
-      // Another branch was checked out meanwhile: this is about the one that was left (#338).
-      if (branchOnDisk(repo.gitDir) !== on) return queueTrial(path);
+      // Another branch was checked out meanwhile: this is about the one that was left (#338), or half of that: git writes the files first (#343).
+      if (branchOnDisk(repo.gitDir) !== on || gitWrites() || indexStamp(repo.gitDir) !== index) return queueTrial(path);
       // As this branch started from it: undone, or another branch was checked out since the last scan. That does not end the conflict (#322).
       if (toldTrial.has(key) && !conflictCount(trial) && !afterOwnEdit && mine.text === (await start()).text) return;
       if (trial.at === undefined) moving.delete(key);
@@ -4512,8 +4528,9 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
   /** `path#Symbol`, a path, or a declaration's name that this checkout's graph knows exactly once. */
   const locate = (node: string): { path: string; symbol: string } => {
     const clean = node.trim().replace(/^\.\//, '');
-    if (clean.includes('#')) return splitNodeId(clean);
+    // First: a file can have a # in its name.
     const isChanged = [...peers.values()].some((peer) => peer.lights.some((light) => light.path === clean)) || own.lights.some((light) => light.path === clean);
+    if (!isChanged && clean.includes('#')) return splitNodeId(clean);
     if (isChanged || clean.includes('/')) return { path: clean, symbol: '' };
     const ids = code?.code.find(clean, 2) ?? [];
     return ids.length === 1 && ids[0] ? splitNodeId(ids[0]) : { path: clean, symbol: '' };
@@ -4674,6 +4691,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
     settledAt = at;
     const back: Parameters<Stack['refork']>[2] = [];
     const done: { path: string; hash: string }[] = [];
+    const names = new Map<string, Map<string, string>>();
     for (const item of stack.recorded(branch)) {
       const key = `${fork}|${item.baseHash}`;
       if (!item.fork || item.fork === fork || notLanded.get(item.path) === key) continue;
@@ -4688,7 +4706,12 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
           continue;
         }
       }
-      const landed = (count: number): boolean => landedShare(before, versions.slice(0, count), now) >= LANDED;
+      // Main moved it: see `restack`.
+      const gone = before !== null && now === null && item.hash !== GONE_HASH;
+      if (gone && !names.has(item.fork)) names.set(item.fork, await movedBetween(repo.root, await stack.effectiveBase(branch, item.fork), fork));
+      const name = gone && names.get(item.fork)?.get(item.path);
+      const there = name ? await fileAt(repo.root, fork, name) : now;
+      const landed = (count: number): boolean => landedShare(before, versions.slice(0, count), there) >= LANDED;
       if (landed(versions.length)) {
         done.push(item);
         continue;
@@ -5095,6 +5118,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
 
       let writes: (AdoptResult['files'][number] & { original: string | null; text: string | null; remove?: boolean; snapshot: string; onFork: string; under: string[]; beside?: boolean; had: string | null; own?: string; without?: string })[] = [];
       let conflicts: AdoptResult['conflicts'] = [];
+      const landed: string[] = [];
       // In this repository once they have pushed it and a fetch brought it. Without it, one that was handed in can be missing too.
       const theirNewest = peers.get(peer.clientId)?.commits?.[0];
       const newest = theirNewest ? await resolveCommit(repo.root, theirNewest) : null;
@@ -5138,8 +5162,8 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
         // What they share left the file as it was: what is new in it on main is no change of this checkout.
         if (shared && atShared === ancestor) base = atFork;
         else if (shared && atFork !== ancestor && atFork !== null && ancestor !== null && atShared !== null) {
-          const aligned = await mergeFile(atFork, ancestor, atShared);
-          if (!aligned.conflicts) base = aligned.merged;
+          // Where main has other lines than what they share, this checkout has main's, and so has theirs, or it is refused below.
+          base = (await mergeFile(atFork, ancestor, atShared, ['--ours'])).merged;
         }
         if (!before && base === null && mine.text !== null && reply.status !== 'deleted') base = await oldText(path, mine.text, reply.text, flags);
         // What theirs was made from, when that is not this fork: main as it is there, and the teammates they build on.
@@ -5203,9 +5227,6 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
           onFork = aligned.merged;
         }
 
-        // As it is on this checkout's main, which is newer than theirs: nothing of theirs to take, and it would be waited for without end.
-        if (!before && onFork === atFork && atShared === atFork) continue;
-
         // Now replay only this checkout's edits. Keep the original text for the peer.
         const also = alsoOwn(had, base, mine.text ?? '', onFork);
         // Their version with the change made here taken out of it again.
@@ -5225,8 +5246,15 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
           else if (merged.conflicts > 0) conflicts.push({ path, count: merged.conflicts });
           else writes.push({ ...entry, text: merged.merged, state: 'merged' });
         }
+        // As it is on this checkout's main, with nothing to write: it is no work of theirs any more, and it would be waited for without end.
+        const write = writes.at(-1);
+        if (!before && onFork === atFork && write?.path === path && (write.text ?? mine.text) === mine.text) {
+          writes.pop();
+          landed.push(path);
+        }
       }
-      if (writes.length === 0 && conflicts.length === 0) return fail(`${peer.user} has no unmerged change that can be taken`, { ...who, skipped });
+      if (writes.length === 0 && conflicts.length === 0) return fail(`${peer.user} has no unmerged change that can be taken${landed.length ? ': your branch has that work from main already' : ''}`, { ...who, skipped });
+      for (const path of landed) skipped.push({ path, why: 'your branch has it from main already' });
       // As above: left out when it was not named (#311). It waits for them to merge main, and the others do not have to.
       const late = conflicts.filter((conflict) => conflict.upstream && !paths.includes(conflict.path));
       // Nor do those that would not build here without it (#363).
@@ -5855,7 +5883,7 @@ export async function runDaemon(repo: Repo, origin: Origin): Promise<void> {
           reply(res, board());
         } else if (route === 'POST /note') {
           const body = JSON.parse(await readBody(req)) as { to?: unknown; text?: unknown; about?: unknown };
-          const [name, text] = [String(body.to ?? ''), String(body.text ?? '')];
+          const [name, text] = [body.to === '@all' ? '@all' : whose(body.to), String(body.text ?? '')];
           const colon = name.lastIndexOf(':');
           let peer = called(whose(name))[0];
           let branch = peer && name.endsWith(`:${peer.branch}`) ? peer.branch : '';
