@@ -45,6 +45,8 @@ Unless you ask for it, your files stay on your machine: no line of them is sent.
 - plans, task lists and your current prompt (as "what I am working on"), which you can [turn off](#settings);
 - decisions and notes.
 
+Of a file that you told git to leave alone (`git update-index --skip-worktree` or `--assume-unchanged`), nothing but its path leaves, and that only when a commit of your branch changed it.
+
 One setting, off by default, lets teammates' agents read your version of the files you have changed: [code sharing](#unmerged-code-on-request).
 
 #### How co-op knows what is related
@@ -576,6 +578,7 @@ It gives only files it has changed against `main`, as they are on disk at that m
 - a binary file or one that is not UTF-8;
 - a symbolic link or anything behind a linked folder;
 - a file with merge conflicts not resolved yet;
+- a file that you [told git to leave alone](#what-leaves-your-machine);
 - a file [whose name says it holds secrets](#files-whose-name-says-they-hold-secrets);
 - a file [that a git filter keeps in another form](#files-that-a-git-filter-keeps-in-another-form).
 
@@ -663,7 +666,7 @@ The files both sides changed are tried once more when an agent is about to finis
 - **A file [that a git filter keeps in another form](#files-that-a-git-filter-keeps-in-another-form)**, as with Git LFS or git-crypt, is neither compared nor taken by `coop adopt`: it comes with `main`. An agent that changed it too is told so, once.
 - **A submodule** is a repository of its own, with its own board. An edit inside it is compared there, and `coop` commands about it are run in its folder. In the outer repository, two branches that move it to different commits are not compared.
 - **A lock file over 200 KB, or another one that agents on both sides edit** with their editing tool, is compared, and taken by `coop adopt`, when it is at most 8 MB (1 MB if it is not a lock file) and what changed in it fits in 200 KB compressed. In a lock file that is well over a thousand packages. After a restart of co-op's background process, such a file counts again from the next edit. Up to 32 MB of teammates' versions are compared at a time: a large file beyond that is said not to be compared, and is tried again later. One `coop adopt` takes up to 48 MB. `coop show` prints one declaration of such a file, or its `--diff`, never all of it.
-- **Both checkouts need a co-op that compares large files:** for a lock file any 2.0, for another file one later than 2.0.3. With an older one such a file is said not to be compared.
+- **Both checkouts need a co-op that compares large files:** for a lock file any 2.0, for another file one later than 2.0.3. The relay has to be 1.4 or later. With an older one such a file is said not to be compared.
 - **A binary lock file** (`bun.lockb`) that both sides changed is said to conflict. Whoever merges second takes `main`'s and installs again.
 
 **Line ends**
@@ -724,7 +727,7 @@ co-op remembers the exact text it took. From then on:
 - **Both sides know.** `coop who` and `coop stack` show who builds on whom. Your agent is told to say in its final answer that the branch now depends on his.
 - **His agent is told, once,** that his branch is merged before yours, and once more if co-op's background process started again since. It is told too that this says nothing about other teammates. A stop about somebody else still counts, and he can still build on another branch.
 - **When his version moves**, your agent is told whether it still merges, several files in one line. `coop adopt` again takes the new version, merged with what you changed since. Nothing is said of a version you have taken by then, or of his work once it is on `main` and in your branch.
-- **When he is on another branch**, your agent is told so once for each file you took (four at most, then how many more), with what to do if the first one was merged. A conflict already told is not told again when he comes back. What he does to such a file there is tried from `main`, as git will merge it, and taking it is not offered: what you have from the first branch would go. `coop adopt --all` leaves the file out and says why, and refuses it if you name it. Take it again once that work is on `main` and you have restacked, or run `coop adopt --drop <file>` first if he gave it up, or if that branch was merged without it. The same work squashed whole onto a new branch is not other work, however much he reworked it before. Reworked, and then squashed only in part, changed on the way, or with a new file of his renamed, it looks like other work: keep what you took, and once it is on `main` run `coop restack --landed bob`. A lock file is left out with the manifest it belongs to. Once what you took is on the `main` that his new branch starts from, or he changes none of it there, that branch does not come before yours: neither agent is told so, and a conflict with it is one between two branches like any other. Your agent is still kept from finishing for it, and told to run `coop restack` first. `coop stack` names the branch of each file that came from another one than the one he is on. Both checkouts and the relay need 2.0 or later. With an older one the trial starts from the version you took, and may be wrong until he is back, and his new branch can still be said to come first.
+- **When he is on another branch**, your agent is told so once for each file you took (four at most, then how many more), with what to do if the first one was merged. A conflict already told is not told again when he comes back. What he does to such a file there is tried from `main`, as git will merge it, and taking it is not offered: what you have from the first branch would go. `coop adopt --all` leaves the file out and says why, and refuses it if you name it. Take it again once that work is on `main` and you have restacked, or run `coop adopt --drop <file>` first if he gave it up, or if that branch was merged without it. The same work squashed whole onto a new branch is not other work, however much he reworked it before. Reworked, and then squashed only in part, changed on the way, or with a new file of his renamed, it looks like other work: keep what you took, and once it is on `main` run `coop restack --landed bob`. A lock file is left out with the manifest it belongs to. Once what you took is on the `main` that his new branch starts from, or he changes none of it there, that branch does not come before yours: neither agent is told so, and a conflict with it is one between two branches like any other. Your agent is still kept from finishing for it, and told to run `coop restack` first. `coop stack` names the branch of each file that came from another one than the one he is on. Both checkouts and the relay need 2.0 or later, and 2.0.4 or later when his new branch starts from a `main` that has what you took. With an older one the trial starts from the version you took, and may be wrong until he is back, and his new branch can still be said to come first.
 - **When you rename your branch** (`git branch -m`) or start a new one from it (`git checkout -b`), the dependency goes along, in the same worktree. So it does with a commit that you move to another branch (`git cherry-pick`, or a new branch and `git reset`), if nothing of it was left out on the way. A file of his that comes along without a commit does not bring it: it stayed on your disk at `git checkout`, or came from the stash or by `git checkout <branch> -- <file>`. On that branch it counts as your own change: run `coop adopt` there too. During a rebase the branch stays built on his work.
 - **When the branch goes on in another worktree** of your clone, or a new one starts there from it (`git worktree add -b`), co-op does not know there what you took. `coop restack` says that a plain `git merge` is what the branch needs, as far as that checkout knows, and git can then conflict over his lines: it names the files. So run `coop restack` in the worktree where you ran `coop adopt`, and keep that one until his work is on `main`. If it is gone, settle the conflict by hand: keep the lines of `main`, and make your change on them.
 - **When carol changes a file you built on**, your edits are tried as `coop restack` will merge them. Her version is compared starting from the version you took, not from `main`. Next to a line that bob changed, the two can give different answers.
@@ -1452,7 +1455,7 @@ co-op never writes your secret to disk, never shows it, and never sends it to an
 - **It crosses the network unencrypted**, unless the relay speaks [TLS](#tls).
 - **In `~/.coop/config.json`**, if you keep it there for an agent without plugin options, that file is yours to protect.
 - **In Claude Code**, `/plugin configure` stores it as a secret.
-- **In a prompt, a plan or a task list:** an invite there reaches the board without its secret. It has still gone to the model.
+- **In a prompt, a plan, a task list, a note or a decision:** an invite there reaches the board without its secret. It has still gone to the model. A secret without the address in front of it is known as one only right after `COOP_TOKEN` or `team_token`.
 - **On the relay's machine** the database is readable by its owner only. Whoever can write to it decides who gets in.
 
 #### What the relay sees
@@ -1493,9 +1496,9 @@ It never writes:
 
 - a hidden file or directory (`.github/`, `.claude/`, `.gitignore`);
 - one that an agent co-op supports reads by its name as instructions or settings, in capitals or not: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.local.md`, `AGENTS.override.md`, `AGENT.md`, `GEMINI.md`, `REVIEW.md`, `opencode.json`, `opencode.jsonc`, `_agents/`, `_agent/`;
-- a file whose name says it holds secrets, or that git ignores here;
+- a file whose name says it holds secrets, that git ignores here, or that you [told git to leave alone](#what-leaves-your-machine);
 - a name that Windows reads as another one (`GIT~1`, one with `:`, one that ends with a dot or a space);
-- a path that leaves the repository through a link, or that is in a submodule.
+- a path that leaves the repository through a link, or that is in a submodule, or in another repository or worktree inside the checkout.
 
 #### Text from teammates in your agent's context
 
@@ -1526,6 +1529,7 @@ These are in the checkout's git directory (`.git/coop/`; for a git worktree, `.g
 - Its log, with the names of teammates who were given code.
 - The current prompt of each session, your plan and the task lists of the last 50 sessions, so that they survive a restart of the daemon within 24 hours. A task list is kept when its session ends, for when it is resumed. Only while you share them.
 - Of up to 200 conflicts that your agents were told of: the file's path, whose checkout, both branches, how many places and a hash of your file, so that their end is still told after such a restart. Not what is in the file.
+- The ids of the last 200 notes that your agents read: the relay may not know yet that they were, and would send them again as new. Not what is in them.
 - The checkout's id, by which the relay knows it, and the folder all this belongs to: a copy of the checkout must not take them for its own.
 - For a branch built on a teammate's work or built on by one, the versions that were shared, the lines in them that you had written too, and your own text of such a file when git put `main`'s in its place (`stack.json`, `snapshots/`), and the lists of files that git makes for co-op's own commits (`base.index`, `restack.index`).
 
