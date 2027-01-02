@@ -617,7 +617,7 @@ export class LocalGraph {
     for (const item of items) {
       // Of a default import only what its signature asks is compared: nobody is asked about one that is not called or drawn.
       if (item.imported === '*' || (item.imported === 'default' && !item.jsx && !item.calls) || (!item.local && !passed)) continue;
-      const sources = item.index ? [this.graph.origin(item.index.path, rootSymbol(item.index.name)).path] : this.graph.resolveImports(path, item);
+      const sources = item.index ? this.graph.origins(item.index.path, rootSymbol(item.index.name)).map((o) => o.path) : this.graph.resolveImports(path, item);
       for (const source of sources) {
         // Python: `from pkg import sub` is the module pkg/sub.py when there is one, whatever pkg/__init__.py binds.
         const module = `${item.from}/${item.imported}`;
@@ -659,8 +659,11 @@ export class LocalGraph {
     for (const item of this.inspect(path, text, 'imports')?.imports ?? []) {
       const sources = item.imported === 'default' ? this.graph.resolveImports(path, item) : [];
       for (const source of sources) {
-        const origin = this.graph.origin(source, 'default');
-        if (origin.symbol) result.set(origin.path, [...(result.get(origin.path) ?? []), origin.symbol]);
+        for (const origin of this.graph.origins(source, 'default')) {
+          if (!origin.symbol) continue;
+          const existing = result.get(origin.path) ?? [];
+          if (!existing.includes(origin.symbol)) result.set(origin.path, [...existing, origin.symbol]);
+        }
       }
     }
     return result;
@@ -1323,13 +1326,28 @@ export class LocalGraph {
         const from = info.reexports.find((one) => one.imported === '*' && one.exported === space)?.from;
         const nexts = from ? await this.leadsTo(path, from, versions, among) : null;
         if (nexts === null) return true;
-        for (const next of nexts) if (await this.gives({ path: next, name: member }, versions, also, among)) return true;
+        let allHave = true;
+        for (const next of nexts) {
+          if (!(await this.gives({ path: next, name: member }, versions, also, among))) {
+            allHave = false;
+            break;
+          }
+        }
+        if (allHave) return true;
         continue;
       }
       for (const { exported, from } of info.reexports) {
-        const nexts = exported === '*' ? await this.leadsTo(path, from, versions, among) : [];
+        if (exported !== '*') continue;
+        const nexts = await this.leadsTo(path, from, versions, among);
         if (nexts === null) return true;
-        for (const next of nexts) if (await this.gives({ path: next, name }, versions, also, among, seen)) return true;
+        let allHave = true;
+        for (const next of nexts) {
+          if (!(await this.gives({ path: next, name }, versions, also, among, seen))) {
+            allHave = false;
+            break;
+          }
+        }
+        if (allHave) return true;
       }
     }
     return false;

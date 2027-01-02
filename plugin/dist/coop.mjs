@@ -1628,7 +1628,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.0.9+45a9cf5153" : "dev";
+var BUILD = true ? "2.0.9+fb52080f74" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -3035,7 +3035,7 @@ var LocalGraph = class _LocalGraph {
     const items = [...this.inspect(path, text2, "imports")?.imports ?? []];
     for (const item of items) {
       if (item.imported === "*" || item.imported === "default" && !item.jsx && !item.calls || !item.local && !passed) continue;
-      const sources = item.index ? [this.graph.origin(item.index.path, rootSymbol(item.index.name)).path] : this.graph.resolveImports(path, item);
+      const sources = item.index ? this.graph.origins(item.index.path, rootSymbol(item.index.name)).map((o) => o.path) : this.graph.resolveImports(path, item);
       for (const source of sources) {
         const module = `${item.from}/${item.imported}`;
         if (path.endsWith(".py") && this.graph.resolve(path, module)) {
@@ -3071,8 +3071,11 @@ var LocalGraph = class _LocalGraph {
     for (const item of this.inspect(path, text2, "imports")?.imports ?? []) {
       const sources = item.imported === "default" ? this.graph.resolveImports(path, item) : [];
       for (const source of sources) {
-        const origin = this.graph.origin(source, "default");
-        if (origin.symbol) result.set(origin.path, [...result.get(origin.path) ?? [], origin.symbol]);
+        for (const origin of this.graph.origins(source, "default")) {
+          if (!origin.symbol) continue;
+          const existing = result.get(origin.path) ?? [];
+          if (!existing.includes(origin.symbol)) result.set(origin.path, [...existing, origin.symbol]);
+        }
       }
     }
     return result;
@@ -3653,13 +3656,28 @@ var LocalGraph = class _LocalGraph {
         const from = info.reexports.find((one) => one.imported === "*" && one.exported === space)?.from;
         const nexts = from ? await this.leadsTo(path, from, versions, among) : null;
         if (nexts === null) return true;
-        for (const next of nexts) if (await this.gives({ path: next, name: member }, versions, also, among)) return true;
+        let allHave = true;
+        for (const next of nexts) {
+          if (!await this.gives({ path: next, name: member }, versions, also, among)) {
+            allHave = false;
+            break;
+          }
+        }
+        if (allHave) return true;
         continue;
       }
       for (const { exported, from } of info.reexports) {
-        const nexts = exported === "*" ? await this.leadsTo(path, from, versions, among) : [];
+        if (exported !== "*") continue;
+        const nexts = await this.leadsTo(path, from, versions, among);
         if (nexts === null) return true;
-        for (const next of nexts) if (await this.gives({ path: next, name }, versions, also, among, seen)) return true;
+        let allHave = true;
+        for (const next of nexts) {
+          if (!await this.gives({ path: next, name }, versions, also, among, seen)) {
+            allHave = false;
+            break;
+          }
+        }
+        if (allHave) return true;
       }
     }
     return false;

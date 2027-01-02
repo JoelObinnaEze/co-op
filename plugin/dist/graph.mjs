@@ -7569,9 +7569,10 @@ var CodeGraph = class {
         for (const file of this.declarers(path, target.name)) if (symbol || file !== path) found.add(nodeId(file, target.name));
         continue;
       }
-      const resolved = this.canonical(target.file, target.name, 0);
-      if (resolved.endsWith("/") || target.maybe && !splitNodeId(resolved).symbol) continue;
-      if (resolved !== id && splitNodeId(resolved).path !== (symbol ? "" : path)) found.add(resolved);
+      for (const resolved of this.canonicalAll(target.file, target.name, 0)) {
+        if (resolved.endsWith("/") || target.maybe && !splitNodeId(resolved).symbol) continue;
+        if (resolved !== id && splitNodeId(resolved).path !== (symbol ? "" : path)) found.add(resolved);
+      }
     }
     return [...found].sort();
   }
@@ -7879,7 +7880,9 @@ ${name2}`;
       const sources = entry.reexportFrom[index] ?? [];
       if (!sources.length || item.exported !== name2) continue;
       if (item.imported === "*") return sources;
-      return sources.flatMap((source) => this.canonicalAll(source, item.imported, depth + 1));
+      const all = sources.flatMap((source) => this.canonicalAll(source, item.imported, depth + 1));
+      const declared = all.filter((id) => splitNodeId(id).symbol);
+      return declared.length ? declared : all;
     }
     const found = [];
     for (const [index, item] of info2.reexports.entries()) {
