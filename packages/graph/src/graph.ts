@@ -17,7 +17,7 @@
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { nodeId, rootSymbol, splitNodeId, type FileInfo, type ImportInfo, type SymbolInfo } from './model.ts';
-import { besideScript, packageFolder, resolveAmong, type Aliases } from './resolve.ts';
+import { besideScript, packageFolder, resolveAllAmong, resolveAmong, type Aliases } from './resolve.ts';
 
 const MAX_REEXPORT_DEPTH = 5;
 
@@ -286,13 +286,16 @@ export class CodeGraph {
       }
       // Python: `from pkg import mod` names a module when there is one.
       const module = /\.(py|rs)$/.test(path) && item.imported !== '*' ? this.resolve(path, `${item.from}${path.endsWith('.py') ? '/' : '::'}${item.imported}`) : null;
-      const file = module ?? this.resolveImport(path, item);
-      if (!file || file === path) continue;
-      if (item.local === '*' && path.endsWith('.rs')) everything.push(file);
-      const target = { file, name: module || item.imported === '*' ? '' : item.imported };
-      imports.set(item.local || this.packageName(item, file), target);
-      entry.fileOut.push(target);
-      if (!path.endsWith('.rs') || !info.reexports.some((re) => re.from === item.from && re.imported === item.imported && re.exported === item.local)) fileUses.push(target);
+      const files = module ? [module] : this.resolveImports(path, item);
+      if (!files.length) continue;
+      for (const file of files) {
+        if (!file || file === path) continue;
+        if (item.local === '*' && path.endsWith('.rs')) everything.push(file);
+        const target = { file, name: module || item.imported === '*' ? '' : item.imported };
+        if (!imports.has(item.local || this.packageName(item, file))) imports.set(item.local || this.packageName(item, file), target);
+        entry.fileOut.push(target);
+        if (!path.endsWith('.rs') || !info.reexports.some((re) => re.from === item.from && re.imported === item.imported && re.exported === item.local)) fileUses.push(target);
+      }
     }
     // A use outside every declaration of the file: the file itself is the user, by its path.
     for (const target of fileUses) this.use(target.file, target.name, path);
@@ -332,7 +335,7 @@ export class CodeGraph {
       entry.out.set(symbol.name, targets);
     }
 
-    entry.reexportFrom = info.reexports.map((item) => this.resolveImport(path, item));
+    entry.reexportFrom = info.reexports.flatMap((item) => this.resolveImports(path, item));
     for (const file of entry.reexportFrom) {
       if (!file) continue;
       let set = this.reexporters.get(file);
@@ -367,9 +370,24 @@ export class CodeGraph {
     return path.endsWith('.py') && this.entries.get(path)?.info.imports.some(({ from }) => from === name || from.startsWith(`${name}/`)) === true;
   }
 
+  /** Every file an import names (multiple for React Native platform files). */
+  resolveAll(from: string, specifier: string, among: ReadonlySet<string> = this.universe, sure = false): string[] {
+    const found = resolveAllAmong(from, specifier, among, this.aliases, this.universe, sure);
+    if (!found.length || specifier.includes('/') || !this.wraps(found[0]!)) return found;
+    return this.resolveAll(from, specifier, new Set([...among].filter((path) => path !== found[0])), sure);
+  }
+
   /** The same for an import of which the name is known too. */
   resolveImport(from: string, item: { from: string; imported: string }): string | null {
     return this.resolve(from, item.from) ?? besideScript(from, `${item.from}/${item.imported}`, (path) => this.universe.has(path), (path, name) => this.entries.get(path)?.top.has(name) === true);
+  }
+
+  /** Every file an import of which the name is known names (multiple for React Native platform files). */
+  resolveImports(from: string, item: { from: string; imported: string }): string[] {
+    const found = this.resolveAll(from, item.from);
+    if (found.length) return found;
+    const beside = besideScript(from, `${item.from}/${item.imported}`, (path) => this.universe.has(path), (path, name) => this.entries.get(path)?.top.has(name) === true);
+    return beside ? [beside] : [];
   }
 
   /** C#: what the `global using`s of its project add to a file. shortcut: those of the files in the folders above it, read the project file when that misses some. */

@@ -1628,7 +1628,7 @@ var Relay = class {
 };
 
 // packages/daemon/src/config.ts
-var BUILD = true ? "2.0.9+0ae20d30b9" : "dev";
+var BUILD = true ? "2.0.9+0d64b1291f" : "dev";
 function env(...names) {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -2017,6 +2017,7 @@ function rustModule(from, specifier, candidates, crates2 = []) {
   return at;
 }
 var EXTENSIONS = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"];
+var PLATFORMS = [".ios", ".android", ".native", ".web"];
 var COMPILED_FROM = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
 function builtFrom(path) {
   const [, dir = "", format = "", source] = /^(|.*?\/)dist\/((?:esm|cjs)\/)?(.+?)(?:(?:\.d)?\.[cm]?[jt]sx?)?$/.exec(path) ?? [];
@@ -2040,24 +2041,33 @@ function besideScript(from, specifier, has, declares) {
   return file !== from && declares(file, specifier.slice(cut + 1)) && !has(init) ? file : null;
 }
 function resolveAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
-  if (from.endsWith(".go")) return goPackage(from, specifier, aliases.modules);
-  if (from.endsWith(".rs")) return rustModule(from, specifier, candidates, aliases.crates);
-  if (byNamespace(from)) return null;
+  return resolveAllAmong(from, specifier, candidates, aliases, known, sure)[0] ?? null;
+}
+function resolveAllAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
+  if (from.endsWith(".go")) {
+    const folder = goPackage(from, specifier, aliases.modules);
+    return folder ? [folder] : [];
+  }
+  if (from.endsWith(".rs")) {
+    const mod = rustModule(from, specifier, candidates, aliases.crates);
+    return mod ? [mod] : [];
+  }
+  if (byNamespace(from)) return [];
   const bases = [];
   const python = from.endsWith(".py");
   if (specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../")) {
     const base = posix.join(posix.dirname(from), specifier);
     if (EXTENSIONS.includes(posix.extname(from)) && /\/$|(?:^|\/)\.\.?$/.test(specifier)) {
-      if (base === ".." || base.startsWith("../")) return null;
+      if (base === ".." || base.startsWith("../")) return [];
       for (const extension of EXTENSIONS) {
         const index = posix.join(base, `index${extension}`);
-        if (candidates.has(index)) return index;
+        if (candidates.has(index)) return [index];
       }
-      return null;
+      return [];
     }
     bases.push(base);
   } else if (python) {
-    if (PYTHON_MODULES.has(specifier) || PYTHON_PACKAGES.has(specifier.split("/", 1)[0])) return null;
+    if (PYTHON_MODULES.has(specifier) || PYTHON_PACKAGES.has(specifier.split("/", 1)[0])) return [];
     const own2 = posix.dirname(from);
     const dirs = ["."];
     for (let dir = own2; dir !== "."; dir = posix.dirname(dir)) if (!known.has(`${dir}/__init__.py`)) dirs.splice(-1, 0, dir);
@@ -2102,19 +2112,33 @@ function resolveAmong(from, specifier, candidates, aliases, known = candidates, 
     if (!clean || clean === "." || clean.startsWith("../")) continue;
     if (python) {
       const file = [`${clean}/__init__.py`, `${clean}.py`].find((path) => candidates.has(path));
-      if (file) return file;
+      if (file) return [file];
       continue;
     }
-    if (candidates.has(clean)) return clean;
-    for (const extension2 of EXTENSIONS) if (candidates.has(clean + extension2)) return clean + extension2;
-    const extension = posix.extname(clean);
-    for (const source of COMPILED_FROM[extension] ?? []) {
-      const candidate = clean.slice(0, -extension.length) + source;
-      if (candidates.has(candidate)) return candidate;
+    const found = [];
+    const add = (file) => {
+      if (file && !found.includes(file)) found.push(file);
+    };
+    if (candidates.has(clean)) add(clean);
+    else {
+      const direct = EXTENSIONS.map((ext) => clean + ext).find((file) => candidates.has(file));
+      if (direct) add(direct);
+      else {
+        const extension = posix.extname(clean);
+        const compiled = (COMPILED_FROM[extension] ?? []).map((source) => clean.slice(0, -extension.length) + source).find((file) => candidates.has(file));
+        add(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
+      }
     }
-    for (const index of EXTENSIONS) if (candidates.has(`${clean}/index${index}`)) return `${clean}/index${index}`;
+    if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
+      for (const platform of PLATFORMS) {
+        add(
+          EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file)) ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file))
+        );
+      }
+    }
+    if (found.length) return found;
   }
-  return null;
+  return [];
 }
 
 // packages/daemon/src/codegraph.ts
@@ -2999,26 +3023,28 @@ var LocalGraph = class _LocalGraph {
     const items = [...this.inspect(path, text2, "imports")?.imports ?? []];
     for (const item of items) {
       if (item.imported === "*" || item.imported === "default" && !item.jsx && !item.calls || !item.local && !passed) continue;
-      const source = item.index ? this.graph.origin(item.index.path, rootSymbol(item.index.name)).path : this.graph.resolveImport(path, item);
-      const module = `${item.from}/${item.imported}`;
-      if (path.endsWith(".py") && this.graph.resolve(path, module)) {
-        if (source && this.graph.origin(source, item.imported).symbol) objects.add(module);
-        continue;
-      }
-      if (!source || source === path || objects.has(item.from)) continue;
-      add(source, item);
-      const origin = this.graph.origin(source, item.imported);
-      const passes = item.indirect && !item.index ? [] : this.graph.file(source)?.reexports ?? [];
-      const isSpace = origin.path !== source && passes.some((one) => one.imported === "*" && one.exported === item.imported);
-      for (const name of isSpace ? new Set(item.members) : []) if (!item.spared?.includes(name)) items.push({ local: item.local, imported: name, from: item.from, indirect: true, index: { path: source, name: `${item.imported}.${name}` } });
-      const stars = passes.some((one) => one.exported === item.imported) ? [] : passes.filter((one) => one.exported === "*");
-      const behind = origin.symbol ? [origin] : stars.map((one) => ({ path: this.graph.resolve(source, one.from, others) ?? source, symbol: item.imported }));
-      for (const { path: at, symbol } of behind) {
-        if (at !== source && at !== path) add(at, { ...item, imported: symbol, indirect: true, ...stars[0] && { index: item.index ?? { path: source, name: item.imported } } });
-      }
-      for (const { at, gives } of item.literals ?? []) {
-        const type = at.length ? this.typeAt(origin, at) : null;
-        if (type?.symbol && type.path !== path) add(type.path, { local: item.local, imported: type.symbol, from: item.from, indirect: true, literals: [{ at: [], gives }] });
+      const sources = item.index ? [this.graph.origin(item.index.path, rootSymbol(item.index.name)).path] : this.graph.resolveImports(path, item);
+      for (const source of sources) {
+        const module = `${item.from}/${item.imported}`;
+        if (path.endsWith(".py") && this.graph.resolve(path, module)) {
+          if (source && this.graph.origin(source, item.imported).symbol) objects.add(module);
+          continue;
+        }
+        if (!source || source === path || objects.has(item.from)) continue;
+        add(source, item);
+        const origin = this.graph.origin(source, item.imported);
+        const passes = item.indirect && !item.index ? [] : this.graph.file(source)?.reexports ?? [];
+        const isSpace = origin.path !== source && passes.some((one) => one.imported === "*" && one.exported === item.imported);
+        for (const name of isSpace ? new Set(item.members) : []) if (!item.spared?.includes(name)) items.push({ local: item.local, imported: name, from: item.from, indirect: true, index: { path: source, name: `${item.imported}.${name}` } });
+        const stars = passes.some((one) => one.exported === item.imported) ? [] : passes.filter((one) => one.exported === "*");
+        const behind = origin.symbol ? [origin] : stars.map((one) => ({ path: this.graph.resolve(source, one.from, others) ?? source, symbol: item.imported }));
+        for (const { path: at, symbol } of behind) {
+          if (at !== source && at !== path) add(at, { ...item, imported: symbol, indirect: true, ...stars[0] && { index: item.index ?? { path: source, name: item.imported } } });
+        }
+        for (const { at, gives } of item.literals ?? []) {
+          const type = at.length ? this.typeAt(origin, at) : null;
+          if (type?.symbol && type.path !== path) add(type.path, { local: item.local, imported: type.symbol, from: item.from, indirect: true, literals: [{ at: [], gives }] });
+        }
       }
     }
     return result;

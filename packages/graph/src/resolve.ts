@@ -104,6 +104,7 @@ function rustModule(from: string, specifier: string, candidates: ReadonlySet<str
 }
 
 const EXTENSIONS = ['.ts', '.tsx', '.d.ts', '.js', '.jsx', '.mts', '.mjs', '.cts', '.cjs'];
+const PLATFORMS = ['.ios', '.android', '.native', '.web'] as const;
 /** TypeScript sources are imported by the name of the file they compile to. */
 const COMPILED_FROM: Record<string, string[]> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
 
@@ -164,25 +165,39 @@ export function besideScript(from: string, specifier: string, has: (path: string
  * a folder: see `goPackage`. `known`: where Python's `__init__.py` files are looked for, when `candidates` is only a part. `sure`: no guess.
  */
 export function resolveAmong(from: string, specifier: string, candidates: ReadonlySet<string>, aliases: Aliases, known = candidates, sure = false): string | null {
-  if (from.endsWith('.go')) return goPackage(from, specifier, aliases.modules);
-  if (from.endsWith('.rs')) return rustModule(from, specifier, candidates, aliases.crates);
-  if (byNamespace(from)) return null;
+  return resolveAllAmong(from, specifier, candidates, aliases, known, sure)[0] ?? null;
+}
+
+/**
+ * Like `resolveAmong`, but for JS/TS imports without a platform suffix also returns every
+ * React Native platform file (`.ios`, `.android`, `.native`, `.web`) alongside the plain file.
+ */
+export function resolveAllAmong(from: string, specifier: string, candidates: ReadonlySet<string>, aliases: Aliases, known = candidates, sure = false): string[] {
+  if (from.endsWith('.go')) {
+    const folder = goPackage(from, specifier, aliases.modules);
+    return folder ? [folder] : [];
+  }
+  if (from.endsWith('.rs')) {
+    const mod = rustModule(from, specifier, candidates, aliases.crates);
+    return mod ? [mod] : [];
+  }
+  if (byNamespace(from)) return [];
   const bases: string[] = [];
   const python = from.endsWith('.py');
   if (specifier === '.' || specifier === '..' || specifier.startsWith('./') || specifier.startsWith('../')) {
     const base = posix.join(posix.dirname(from), specifier);
     // A relative import of the directory itself cannot name a file beside it.
     if (EXTENSIONS.includes(posix.extname(from)) && /\/$|(?:^|\/)\.\.?$/.test(specifier)) {
-      if (base === '..' || base.startsWith('../')) return null;
+      if (base === '..' || base.startsWith('../')) return [];
       for (const extension of EXTENSIONS) {
         const index = posix.join(base, `index${extension}`);
-        if (candidates.has(index)) return index;
+        if (candidates.has(index)) return [index];
       }
-      return null;
+      return [];
     }
     bases.push(base);
   } else if (python) {
-    if (PYTHON_MODULES.has(specifier) || PYTHON_PACKAGES.has(specifier.split('/', 1)[0] as string)) return null;
+    if (PYTHON_MODULES.has(specifier) || PYTHON_PACKAGES.has(specifier.split('/', 1)[0] as string)) return [];
     // From the folders above the file, the nearest first, and the `src/` of each. What is in a package is never imported by its bare name.
     const own = posix.dirname(from);
     const dirs = ['.'];
@@ -233,17 +248,32 @@ export function resolveAmong(from: string, specifier: string, candidates: Readon
     if (python) {
       // A package hides the module of the same name.
       const file = [`${clean}/__init__.py`, `${clean}.py`].find((path) => candidates.has(path));
-      if (file) return file;
+      if (file) return [file];
       continue;
     }
-    if (candidates.has(clean)) return clean;
-    for (const extension of EXTENSIONS) if (candidates.has(clean + extension)) return clean + extension;
-    const extension = posix.extname(clean);
-    for (const source of COMPILED_FROM[extension] ?? []) {
-      const candidate = clean.slice(0, -extension.length) + source;
-      if (candidates.has(candidate)) return candidate;
+    const found: string[] = [];
+    const add = (file: string | undefined) => {
+      if (file && !found.includes(file)) found.push(file);
+    };
+    if (candidates.has(clean)) add(clean);
+    else {
+      const direct = EXTENSIONS.map((ext) => clean + ext).find((file) => candidates.has(file));
+      if (direct) add(direct);
+      else {
+        const extension = posix.extname(clean);
+        const compiled = (COMPILED_FROM[extension] ?? []).map((source) => clean.slice(0, -extension.length) + source).find((file) => candidates.has(file));
+        add(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
+      }
     }
-    for (const index of EXTENSIONS) if (candidates.has(`${clean}/index${index}`)) return `${clean}/index${index}`;
+    if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
+      for (const platform of PLATFORMS) {
+        add(
+          EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file))
+          ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file)),
+        );
+      }
+    }
+    if (found.length) return found;
   }
-  return null;
+  return [];
 }

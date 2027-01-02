@@ -617,31 +617,33 @@ export class LocalGraph {
     for (const item of items) {
       // Of a default import only what its signature asks is compared: nobody is asked about one that is not called or drawn.
       if (item.imported === '*' || (item.imported === 'default' && !item.jsx && !item.calls) || (!item.local && !passed)) continue;
-      const source = item.index ? this.graph.origin(item.index.path, rootSymbol(item.index.name)).path : this.graph.resolveImport(path, item);
-      // Python: `from pkg import sub` is the module pkg/sub.py when there is one, whatever pkg/__init__.py binds.
-      const module = `${item.from}/${item.imported}`;
-      if (path.endsWith('.py') && this.graph.resolve(path, module)) {
-        // With `from .sub import sub` there it is that object: what follows its dot is not of the file.
-        if (source && this.graph.origin(source, item.imported).symbol) objects.add(module);
-        continue;
-      }
-      if (!source || source === path || objects.has(item.from)) continue;
-      add(source, item);
-      // `from models import Loan`, where models/__init__.py has it from models/loan.py: its fields are declared there.
-      const origin = this.graph.origin(source, item.imported);
-      const passes = item.indirect && !item.index ? [] : (this.graph.file(source)?.reexports ?? []);
-      // `ui.Button`, where the index has `export * as ui from './ui'`.
-      const isSpace = origin.path !== source && passes.some((one) => one.imported === '*' && one.exported === item.imported);
-      for (const name of isSpace ? new Set(item.members) : []) if (!item.spared?.includes(name)) items.push({ local: item.local, imported: name, from: item.from, indirect: true, index: { path: source, name: `${item.imported}.${name}` } });
-      const stars = passes.some((one) => one.exported === item.imported) ? [] : passes.filter((one) => one.exported === '*');
-      // One that is gone here already: any of `also` that the index leads to may have had it.
-      const behind = origin.symbol ? [origin] : stars.map((one) => ({ path: this.graph.resolve(source, one.from, others) ?? source, symbol: item.imported }));
-      for (const { path: at, symbol } of behind) {
-        if (at !== source && at !== path) add(at, { ...item, imported: symbol, indirect: true, ...(stars[0] && { index: item.index ?? { path: source, name: item.imported } }) });
-      }
-      for (const { at, gives } of item.literals ?? []) {
-        const type = at.length ? this.typeAt(origin, at) : null;
-        if (type?.symbol && type.path !== path) add(type.path, { local: item.local, imported: type.symbol, from: item.from, indirect: true, literals: [{ at: [], gives }] });
+      const sources = item.index ? [this.graph.origin(item.index.path, rootSymbol(item.index.name)).path] : this.graph.resolveImports(path, item);
+      for (const source of sources) {
+        // Python: `from pkg import sub` is the module pkg/sub.py when there is one, whatever pkg/__init__.py binds.
+        const module = `${item.from}/${item.imported}`;
+        if (path.endsWith('.py') && this.graph.resolve(path, module)) {
+          // With `from .sub import sub` there it is that object: what follows its dot is not of the file.
+          if (source && this.graph.origin(source, item.imported).symbol) objects.add(module);
+          continue;
+        }
+        if (!source || source === path || objects.has(item.from)) continue;
+        add(source, item);
+        // `from models import Loan`, where models/__init__.py has it from models/loan.py: its fields are declared there.
+        const origin = this.graph.origin(source, item.imported);
+        const passes = item.indirect && !item.index ? [] : (this.graph.file(source)?.reexports ?? []);
+        // `ui.Button`, where the index has `export * as ui from './ui'`.
+        const isSpace = origin.path !== source && passes.some((one) => one.imported === '*' && one.exported === item.imported);
+        for (const name of isSpace ? new Set(item.members) : []) if (!item.spared?.includes(name)) items.push({ local: item.local, imported: name, from: item.from, indirect: true, index: { path: source, name: `${item.imported}.${name}` } });
+        const stars = passes.some((one) => one.exported === item.imported) ? [] : passes.filter((one) => one.exported === '*');
+        // One that is gone here already: any of `also` that the index leads to may have had it.
+        const behind = origin.symbol ? [origin] : stars.map((one) => ({ path: this.graph.resolve(source, one.from, others) ?? source, symbol: item.imported }));
+        for (const { path: at, symbol } of behind) {
+          if (at !== source && at !== path) add(at, { ...item, imported: symbol, indirect: true, ...(stars[0] && { index: item.index ?? { path: source, name: item.imported } }) });
+        }
+        for (const { at, gives } of item.literals ?? []) {
+          const type = at.length ? this.typeAt(origin, at) : null;
+          if (type?.symbol && type.path !== path) add(type.path, { local: item.local, imported: type.symbol, from: item.from, indirect: true, literals: [{ at: [], gives }] });
+        }
       }
     }
     return result;

@@ -5461,6 +5461,7 @@ function rustModule(from, specifier, candidates, crates = []) {
   return at;
 }
 var EXTENSIONS = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"];
+var PLATFORMS = [".ios", ".android", ".native", ".web"];
 var COMPILED_FROM = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
 function builtFrom(path) {
   const [, dir = "", format = "", source] = /^(|.*?\/)dist\/((?:esm|cjs)\/)?(.+?)(?:(?:\.d)?\.[cm]?[jt]sx?)?$/.exec(path) ?? [];
@@ -5484,24 +5485,33 @@ function besideScript(from, specifier, has, declares) {
   return file !== from && declares(file, specifier.slice(cut + 1)) && !has(init2) ? file : null;
 }
 function resolveAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
-  if (from.endsWith(".go")) return goPackage(from, specifier, aliases.modules);
-  if (from.endsWith(".rs")) return rustModule(from, specifier, candidates, aliases.crates);
-  if (byNamespace(from)) return null;
+  return resolveAllAmong(from, specifier, candidates, aliases, known, sure)[0] ?? null;
+}
+function resolveAllAmong(from, specifier, candidates, aliases, known = candidates, sure = false) {
+  if (from.endsWith(".go")) {
+    const folder = goPackage(from, specifier, aliases.modules);
+    return folder ? [folder] : [];
+  }
+  if (from.endsWith(".rs")) {
+    const mod = rustModule(from, specifier, candidates, aliases.crates);
+    return mod ? [mod] : [];
+  }
+  if (byNamespace(from)) return [];
   const bases = [];
   const python = from.endsWith(".py");
   if (specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../")) {
     const base = posix.join(posix.dirname(from), specifier);
     if (EXTENSIONS.includes(posix.extname(from)) && /\/$|(?:^|\/)\.\.?$/.test(specifier)) {
-      if (base === ".." || base.startsWith("../")) return null;
+      if (base === ".." || base.startsWith("../")) return [];
       for (const extension of EXTENSIONS) {
         const index = posix.join(base, `index${extension}`);
-        if (candidates.has(index)) return index;
+        if (candidates.has(index)) return [index];
       }
-      return null;
+      return [];
     }
     bases.push(base);
   } else if (python) {
-    if (PYTHON_MODULES.has(specifier) || PYTHON_PACKAGES.has(specifier.split("/", 1)[0])) return null;
+    if (PYTHON_MODULES.has(specifier) || PYTHON_PACKAGES.has(specifier.split("/", 1)[0])) return [];
     const own = posix.dirname(from);
     const dirs = ["."];
     for (let dir = own; dir !== "."; dir = posix.dirname(dir)) if (!known.has(`${dir}/__init__.py`)) dirs.splice(-1, 0, dir);
@@ -5546,19 +5556,33 @@ function resolveAmong(from, specifier, candidates, aliases, known = candidates, 
     if (!clean || clean === "." || clean.startsWith("../")) continue;
     if (python) {
       const file = [`${clean}/__init__.py`, `${clean}.py`].find((path) => candidates.has(path));
-      if (file) return file;
+      if (file) return [file];
       continue;
     }
-    if (candidates.has(clean)) return clean;
-    for (const extension2 of EXTENSIONS) if (candidates.has(clean + extension2)) return clean + extension2;
-    const extension = posix.extname(clean);
-    for (const source of COMPILED_FROM[extension] ?? []) {
-      const candidate = clean.slice(0, -extension.length) + source;
-      if (candidates.has(candidate)) return candidate;
+    const found = [];
+    const add2 = (file) => {
+      if (file && !found.includes(file)) found.push(file);
+    };
+    if (candidates.has(clean)) add2(clean);
+    else {
+      const direct = EXTENSIONS.map((ext) => clean + ext).find((file) => candidates.has(file));
+      if (direct) add2(direct);
+      else {
+        const extension = posix.extname(clean);
+        const compiled = (COMPILED_FROM[extension] ?? []).map((source) => clean.slice(0, -extension.length) + source).find((file) => candidates.has(file));
+        add2(compiled ?? EXTENSIONS.map((ext) => `${clean}/index${ext}`).find((file) => candidates.has(file)));
+      }
     }
-    for (const index of EXTENSIONS) if (candidates.has(`${clean}/index${index}`)) return `${clean}/index${index}`;
+    if (!PLATFORMS.some((p) => clean.endsWith(p)) && !EXTENSIONS.some((ext) => clean.endsWith(ext))) {
+      for (const platform of PLATFORMS) {
+        add2(
+          EXTENSIONS.map((ext) => clean + platform + ext).find((file) => candidates.has(file)) ?? EXTENSIONS.map((ext) => `${clean}/index${platform}${ext}`).find((file) => candidates.has(file))
+        );
+      }
+    }
+    if (found.length) return found;
   }
-  return null;
+  return [];
 }
 
 // packages/graph/src/model.ts
@@ -7642,20 +7666,23 @@ var CodeGraph = class {
     }
     for (const item of info2.imports) {
       if (info2.sees) {
-        const target2 = { file: language, name: rootSymbol(item.imported) };
-        imports.set(item.local, target2);
-        entry.fileOut.push(target2);
-        fileUses.push(target2);
+        const target = { file: language, name: rootSymbol(item.imported) };
+        imports.set(item.local, target);
+        entry.fileOut.push(target);
+        fileUses.push(target);
         continue;
       }
       const module2 = /\.(py|rs)$/.test(path) && item.imported !== "*" ? this.resolve(path, `${item.from}${path.endsWith(".py") ? "/" : "::"}${item.imported}`) : null;
-      const file = module2 ?? this.resolveImport(path, item);
-      if (!file || file === path) continue;
-      if (item.local === "*" && path.endsWith(".rs")) everything.push(file);
-      const target = { file, name: module2 || item.imported === "*" ? "" : item.imported };
-      imports.set(item.local || this.packageName(item, file), target);
-      entry.fileOut.push(target);
-      if (!path.endsWith(".rs") || !info2.reexports.some((re) => re.from === item.from && re.imported === item.imported && re.exported === item.local)) fileUses.push(target);
+      const files = module2 ? [module2] : this.resolveImports(path, item);
+      if (!files.length) continue;
+      for (const file of files) {
+        if (!file || file === path) continue;
+        if (item.local === "*" && path.endsWith(".rs")) everything.push(file);
+        const target = { file, name: module2 || item.imported === "*" ? "" : item.imported };
+        if (!imports.has(item.local || this.packageName(item, file))) imports.set(item.local || this.packageName(item, file), target);
+        entry.fileOut.push(target);
+        if (!path.endsWith(".rs") || !info2.reexports.some((re) => re.from === item.from && re.imported === item.imported && re.exported === item.local)) fileUses.push(target);
+      }
     }
     for (const target of fileUses) this.use(target.file, target.name, path);
     entry.out = /* @__PURE__ */ new Map();
@@ -7691,7 +7718,7 @@ ${name2}`;
       }
       entry.out.set(symbol.name, targets);
     }
-    entry.reexportFrom = info2.reexports.map((item) => this.resolveImport(path, item));
+    entry.reexportFrom = info2.reexports.flatMap((item) => this.resolveImports(path, item));
     for (const file of entry.reexportFrom) {
       if (!file) continue;
       let set = this.reexporters.get(file);
@@ -7721,9 +7748,22 @@ ${name2}`;
     const name2 = posix2.basename(path, ".py");
     return path.endsWith(".py") && this.entries.get(path)?.info.imports.some(({ from }) => from === name2 || from.startsWith(`${name2}/`)) === true;
   }
+  /** Every file an import names (multiple for React Native platform files). */
+  resolveAll(from, specifier, among = this.universe, sure = false) {
+    const found = resolveAllAmong(from, specifier, among, this.aliases, this.universe, sure);
+    if (!found.length || specifier.includes("/") || !this.wraps(found[0])) return found;
+    return this.resolveAll(from, specifier, new Set([...among].filter((path) => path !== found[0])), sure);
+  }
   /** The same for an import of which the name is known too. */
   resolveImport(from, item) {
     return this.resolve(from, item.from) ?? besideScript(from, `${item.from}/${item.imported}`, (path) => this.universe.has(path), (path, name2) => this.entries.get(path)?.top.has(name2) === true);
+  }
+  /** Every file an import of which the name is known names (multiple for React Native platform files). */
+  resolveImports(from, item) {
+    const found = this.resolveAll(from, item.from);
+    if (found.length) return found;
+    const beside = besideScript(from, `${item.from}/${item.imported}`, (path) => this.universe.has(path), (path, name2) => this.entries.get(path)?.top.has(name2) === true);
+    return beside ? [beside] : [];
   }
   /** C#: what the `global using`s of its project add to a file. shortcut: those of the files in the folders above it, read the project file when that misses some. */
   globals(path) {
