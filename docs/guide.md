@@ -1011,7 +1011,7 @@ co-op reads the file as it would be after the edit, and the files this checkout 
 
 **Java, C# and Rust**
 
-- Members of what a field or a method of this repository is declared to give: `shelf.find("a").reserved`, `var ledger = await shelf.Find("a")`, `open()?.ledger`. The teammate's version has to declare the same there.
+- Members of what a field, a method or a Java enum constant of this repository is declared to give: `shelf.find("a").reserved`, `Status.PAID.label()`, `var ledger = await shelf.Find("a")`, `open()?.ledger`. The teammate's version has to declare the same there.
 - A method that has become required by the interface, abstract class or trait that a class or an `impl` is made on.
 - Calls with a number of arguments that no form of the function takes any more.
 
