@@ -277,17 +277,13 @@ export const headMark = async (root: string): Promise<string> => (await headLog(
 /**
  * Of `branches`, those that a commit of `base..head` brought whole: the commit each was at when HEAD last left it (`tip`), deleted since or not, and the files it changed.
  * Such a commit is what git makes of its parent and that one, merged or squashed, with nothing left out or added.
- * shortcut: the oldest five that changed the very files of the branch are tried, and none is found where part of its work was on main before, or in the reftable format, whose log only git can read.
+ * shortcut: the oldest five that changed the very files of the branch are tried, and none is found where part of its work was on main before.
  */
-export async function broughtWhole({ root, gitDir }: Repo, base: string, head: string, branches: string[]): Promise<{ tip: string; files: string[] }[]> {
+export async function broughtWhole({ root }: Repo, base: string, head: string, branches: string[]): Promise<{ tip: string; files: string[] }[]> {
   const names = ['--no-renames', '--name-only'];
-  let left: string[] = [];
-  try {
-    left = readFileSync(join(gitDir, 'logs', 'HEAD'), 'utf8').split('\n');
-  } catch {
-    // No log is kept here.
-  }
-  const tips = new Set(branches.flatMap((branch) => left.findLast((line) => line.includes(`\tcheckout: moving from ${branch} to `))?.split(' ')[0] ?? []));
+  // Asked of git: in the reftable format no file holds the log. What HEAD was on when it left a branch is the entry before that one.
+  const left = branches.length ? await headLog(root, 10_000) : [];
+  const tips = new Set(branches.flatMap((branch) => left.find((_, i) => left[i - 1]?.includes(`\tcheckout: moving from ${branch} to `))?.split('\t')[0] ?? []));
   if (!tips.size) return [];
   const own = tryGit(root, ['log', '--first-parent', '-n', '50', ...names, '--format=%x00%H %T', `${base}..${head}`, '--']);
   const found = [...tips].map(async (tip) => {
@@ -780,6 +776,8 @@ async function indexFlags(root: string, paths: string[]): Promise<{ hidden: stri
 }
 const flagsOf = askTogether(indexFlags);
 export const isUnmerged = async (root: string, path: string): Promise<boolean> => (await flagsOf(root, path))?.unmerged.includes(path) ?? false;
+/** The same of any file. */
+export const hasUnmerged = async (root: string): Promise<boolean> => !!(await tryGit(root, ['ls-files', '--unmerged', '-z']));
 export const isHidden = async (root: string, path: string): Promise<boolean | null> => (await flagsOf(root, path))?.hidden.includes(path) ?? null;
 export const hiddenFiles = async (root: string, paths: string[]): Promise<string[] | null> => (await indexFlags(root, paths))?.hidden ?? null;
 
@@ -1094,16 +1092,24 @@ export function attributesOf(root: string, paths: string[]): string {
   }).join('|');
 }
 
-/** What .gitattributes says of merging a file, by `root|path`, for as long as those that count for it are as they were (`state`). */
-const mergeAttributes = new Map<string, { state: string; value: Promise<string> }>();
+/** What .gitattributes says of merging a file and of who writes it, by `root|path`, for as long as those that count for it are as they were (`state`). */
+const mergeAttributes = new Map<string, { state: string; values: Promise<string[]> }>();
 
-/** The `merge` attribute of a file: `union`, `unset` (`-merge` and `binary`: git merges no line of it), `unspecified`, or a driver's name. */
-export async function mergeAttribute(root: string, path: string): Promise<string> {
+const attributes = (root: string, path: string): Promise<string[]> => {
   const state = attributesOf(root, [path]);
   const key = `${root}|${path}`;
   let known = mergeAttributes.get(key);
-  if (known?.state !== state) mergeAttributes.set(key, (known = { state, value: tryGit(root, ['check-attr', '-z', 'merge', '--', path]).then((out) => out?.split('\0')[2] ?? '') }));
-  return known.value;
+  if (known?.state !== state) mergeAttributes.set(key, (known = { state, values: tryGit(root, ['check-attr', '-z', 'merge', 'linguist-generated', '--', path]).then((out) => out?.split('\0') ?? []) }));
+  return known.values;
+};
+
+/** The `merge` attribute of a file: `union`, `unset` (`-merge` and `binary`: git merges no line of it), `unspecified`, or a driver's name. */
+export const mergeAttribute = async (root: string, path: string): Promise<string> => (await attributes(root, path))[2] ?? '';
+
+/** Whether a tool writes the file, as GitHub is told it (`linguist-generated`); undefined when nothing is said of it. */
+export async function generatedAttribute(root: string, path: string): Promise<boolean | undefined> {
+  const value = (await attributes(root, path))[5] ?? '';
+  return /^(set|true)$/.test(value) ? true : /^(unset|false)$/.test(value) ? false : undefined;
 }
 
 /** The files that these `<commit>:<path>` name, null for one that is not there, by one git process. Null when it cannot be told. */

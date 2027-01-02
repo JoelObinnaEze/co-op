@@ -738,7 +738,7 @@ const GRAPH_LIST_LIMIT = 40;
 const MAX_IDS_SHOWN = 12;
 
 function idList(ids: string[]): string {
-  if (ids.length === 0) return 'nothing in this repository';
+  if (ids.length === 0) return 'nothing in the files that co-op reads';
   const shown = ids.slice(0, MAX_IDS_SHOWN).join(', ');
   if (ids.length >= GRAPH_LIST_LIMIT) return `${shown} and more (list capped at ${GRAPH_LIST_LIMIT})`;
   return shown + (ids.length > MAX_IDS_SHOWN ? ` and ${ids.length - MAX_IDS_SHOWN} more` : '');
@@ -762,7 +762,8 @@ function graphLines(r: GraphReport): string[] {
   }
   const lines: string[] = [];
   const range = (l: [number, number]) => (l[0] === l[1] ? `line ${l[0]}` : `lines ${l[0]}-${l[1]}`);
-  if (node.symbol) lines.push(`${node.id}  ${node.kind}, ${node.lines ? range(node.lines) : 'unknown lines'}${node.exported ? ', exported' : ''}`);
+  if (node.unread) lines.push(`${node.id}  a kind of file that co-op does not read: what it declares and uses is not known`);
+  else if (node.symbol) lines.push(`${node.id}  ${node.kind}, ${node.lines ? range(node.lines) : 'unknown lines'}${node.exported ? ', exported' : ''}`);
   else {
     const moreDeclarations = node.declares.length >= GRAPH_LIST_LIMIT ? '+' : '';
     lines.push(`${node.id}  file, ${node.declares.length}${moreDeclarations} declaration(s)`);
@@ -772,8 +773,7 @@ function graphLines(r: GraphReport): string[] {
       lines.push(`  ${d.name.padEnd(width)}  ${d.kind.padEnd(9)}  ${range(d.lines)}${by}`);
     }
   }
-  lines.push(`  uses:      ${idList(node.uses)}`);
-  lines.push(`  used by:   ${idList(node.usedBy)}`);
+  if (!node.unread) lines.push(`  uses:      ${idList(node.uses)}`, `  used by:   ${idList(node.usedBy)}`);
   if (node.changing.length) lines.push(`  changing:  ${node.changing.map((a) => activityLabel(a, r.now)).join('; ')}`);
   else lines.push('  changing:  nobody');
   for (const near of node.near) {
@@ -893,7 +893,7 @@ async function mergeCheck(args: string[]): Promise<void> {
     else {
       const lock = isLockFile(file.path);
       lockConflict ||= lock;
-      conflicting ||= !lock && file.conflicts.some((one) => !one.main && !one.taken);
+      conflicting ||= !lock && !file.way && file.conflicts.some((one) => !one.main && !one.taken);
       mains ||= file.conflicts.some(({ main }) => main);
       taken ||= file.conflicts.some((one) => one.taken);
       lines.push(`${head}: ${file.conflicts.length} conflict${file.conflicts.length === 1 ? '' : 's'}`);
@@ -914,7 +914,7 @@ async function mergeCheck(args: string[]): Promise<void> {
   if (deletions.size) lines.push('', `For a file deleted on one side, run ${[...deletions].map((user) => `coop adopt --all --from ${shellName(user)}`).join(' or ')} for that teammate, then make the change where that code lives now.`);
   if (lockConflict) lines.push('', "For a lock file: Do not edit it by hand. Whoever merges second runs the package manager's install again, which writes it.");
   if (untried) lines.push('', 'git may find a conflict at the merge in a file that was not tried: say so in your final answer.');
-  if (conflicting) lines.push('', `${deletions.size || lockConflict ? 'For files with conflicts in your lines: ' : ''}${MERGE_RULE} Move your change off their lines, or copy theirs exactly where you need the same thing; then run this again.`);
+  if (conflicting) lines.push('', `${deletions.size || lockConflict || ways.size ? 'For files with conflicts in your lines: ' : ''}${MERGE_RULE} Move your change off their lines, or copy theirs exactly where you need the same thing; then run this again.`);
   if (mains) lines.push('', "Where it says main's, the conflict is not with your change: it is between main and their version, and theirs to solve when they merge main. Leave main's lines as they are, since copying theirs would undo that work.");
   if (taken) lines.push('', 'Where it says "as you took it", the conflict is not with your change: it is between the version you took and theirs. Leave those lines as they are, since copying theirs would undo that work, and say in your final answer that the two conflict there.');
   console.log(lines.join('\n'));
@@ -988,11 +988,13 @@ async function adopt(args: string[]): Promise<void> {
   const width = Math.min(48, Math.max(0, ...r.files.map((file) => file.path.length)));
   const lines = [`coop: your branch now builds on ${r.user}'s unmerged version of ${count(r.files.length, 'file')} (their branch ${r.branch || 'unknown'}):`];
   const news = r.files.filter((file) => file.state !== 'same' && file.state !== 'kept');
-  for (const file of news.length ? news : r.files) {
+  // With nothing new the list was read before: a few say that.
+  const shown = news.length ? news : r.files.slice(0, MAX_FILES_SHOWN);
+  for (const file of shown) {
     const why = [file.added ? 'a new file of theirs' : '', file.because ? `imported by ${safeName(file.because)}` : ''].filter(Boolean).join(', ');
     lines.push(`  ${safeName(file.path).padEnd(width)}  ${ADOPT_STATE[file.state]}${why ? ` (${why})` : ''}`);
   }
-  if (news.length && news.length < r.files.length) lines.push(`  nothing newer in the other ${count(r.files.length - news.length, 'file')}`);
+  if (shown.length < r.files.length) lines.push(`  nothing newer in the other ${count(r.files.length - shown.length, 'file')}`);
   lines.push(...left);
   const yours = r.files.flatMap(({ path, yours }) => (yours ? [`  ${safeName(path)}  ${count(yours.lines, 'line')}, in the file as you had it: git show ${yours.blob}`] : []));
   if (yours.length) lines.push(`Lines that you had written too, and not committed, are gone here: the version you took before had them, and this one does not. Put back those lines that your task needs, not the whole file, which lacks what came just now, and say so in your final answer:`, ...yours);
